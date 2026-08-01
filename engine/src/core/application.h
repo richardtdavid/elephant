@@ -20,3 +20,5 @@ typedef struct application_config {
 EPHAPI b8 application_create(struct game* game_inst);
 
 EPHAPI b8 application_run(void);
+
+EPHAPI void application_request_quit(void);

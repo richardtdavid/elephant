@@ -2,7 +2,10 @@
 
 #include "core/logger.h"
 #include "renderer/builtin_shaders.h"
+#include "renderer/vulkan_buffer.h"
+#include "renderer/vulkan_image.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #define FRAMES_IN_FLIGHT 2U
@@ -15,6 +18,36 @@ typedef struct swapchain_support {
     VkPresentModeKHR* present_modes;
     u32 present_mode_count;
 } swapchain_support;
+
+typedef struct renderer_vertex {
+    f32 position[3];
+    f32 color[3];
+} renderer_vertex;
+
+typedef struct renderer_push_constants {
+    f32 camera_position[4];
+    f32 camera_state[4];
+} renderer_push_constants;
+
+static const renderer_vertex cube_vertices[] = {
+    {{-0.5f, -0.5f, -0.5f}, {1.0f, 0.0f, 0.0f}},
+    {{ 0.5f, -0.5f, -0.5f}, {0.0f, 1.0f, 0.0f}},
+    {{ 0.5f,  0.5f, -0.5f}, {0.0f, 0.0f, 1.0f}},
+    {{-0.5f,  0.5f, -0.5f}, {1.0f, 1.0f, 0.0f}},
+    {{-0.5f, -0.5f,  0.5f}, {1.0f, 0.0f, 1.0f}},
+    {{ 0.5f, -0.5f,  0.5f}, {0.0f, 1.0f, 1.0f}},
+    {{ 0.5f,  0.5f,  0.5f}, {1.0f, 1.0f, 1.0f}},
+    {{-0.5f,  0.5f,  0.5f}, {0.2f, 0.4f, 1.0f}}
+};
+
+static const u16 cube_indices[] = {
+    0, 3, 2, 2, 1, 0,
+    4, 5, 6, 6, 7, 4,
+    0, 4, 7, 7, 3, 0,
+    1, 2, 6, 6, 5, 1,
+    3, 7, 6, 6, 2, 3,
+    0, 1, 5, 5, 4, 0
+};
 
 typedef struct renderer_state {
     platform_state* platform;
@@ -35,6 +68,8 @@ typedef struct renderer_state {
     VkExtent2D swapchain_extent;
     VkImage* swapchain_images;
     VkImageView* swapchain_image_views;
+    vulkan_image* depth_images;
+    VkFormat depth_format;
     VkFramebuffer* framebuffers;
     VkFence* image_fences;
     VkSemaphore* render_finished;
@@ -45,12 +80,19 @@ typedef struct renderer_state {
 
     VkCommandPool command_pool;
     VkCommandBuffer command_buffers[FRAMES_IN_FLIGHT];
+    vulkan_buffer vertex_buffer;
+    vulkan_buffer index_buffer;
+    u32 index_count;
     VkSemaphore image_available[FRAMES_IN_FLIGHT];
     VkFence in_flight[FRAMES_IN_FLIGHT];
     u32 current_frame;
 
     u32 width;
     u32 height;
+    f64 animation_start_time;
+    f32 camera_position[3];
+    f32 camera_yaw;
+    f32 camera_pitch;
     b8 framebuffer_resized;
     b8 initialized;
 } renderer_state;
@@ -657,6 +699,15 @@ static void destroy_swapchain_resources(void) {
         state.render_pass = VK_NULL_HANDLE;
     }
 
+    if (state.depth_images) {
+        for (u32 i = 0; i < state.swapchain_image_count; ++i) {
+            vulkan_image_destroy(state.device, &state.depth_images[i]);
+        }
+    }
+    free_array(state.depth_images);
+    state.depth_images = 0;
+    state.depth_format = VK_FORMAT_UNDEFINED;
+
     if (state.swapchain_image_views) {
         for (u32 i = 0; i < state.swapchain_image_count; ++i) {
             if (state.swapchain_image_views[i]) {
@@ -819,38 +870,108 @@ static b8 create_image_views(void) {
     return TRUE;
 }
 
+static b8 select_depth_format(void) {
+    const VkFormat candidates[] = {
+        VK_FORMAT_D32_SFLOAT,
+        VK_FORMAT_D32_SFLOAT_S8_UINT,
+        VK_FORMAT_D24_UNORM_S8_UINT
+    };
+    for (u32 i = 0; i < (u32)(sizeof(candidates) / sizeof(candidates[0])); ++i) {
+        VkFormatProperties properties;
+        vkGetPhysicalDeviceFormatProperties(state.physical_device, candidates[i], &properties);
+        if (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) {
+            state.depth_format = candidates[i];
+            return TRUE;
+        }
+    }
+
+    EPHERROR("No supported Vulkan depth format is available.");
+    return FALSE;
+}
+
+static b8 create_depth_resources(void) {
+    if (!select_depth_format()) {
+        return FALSE;
+    }
+
+    state.depth_images = allocate_array(state.swapchain_image_count, sizeof(*state.depth_images));
+    if (!state.depth_images) {
+        EPHERROR("Could not allocate Vulkan depth image list.");
+        return FALSE;
+    }
+
+    for (u32 i = 0; i < state.swapchain_image_count; ++i) {
+        if (!vulkan_image_create_2d(
+                state.physical_device,
+                state.device,
+                state.swapchain_extent.width,
+                state.swapchain_extent.height,
+                state.depth_format,
+                VK_IMAGE_TILING_OPTIMAL,
+                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                VK_IMAGE_ASPECT_DEPTH_BIT,
+                &state.depth_images[i]
+            )) {
+            EPHERROR("Vulkan depth image creation failed for swapchain image %u.", i);
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 static b8 create_render_pass(void) {
-    VkAttachmentDescription color_attachment = {
-        .format = state.swapchain_format,
-        .samples = VK_SAMPLE_COUNT_1_BIT,
-        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-        .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-        .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-        .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+    VkAttachmentDescription attachments[] = {
+        {
+            .format = state.swapchain_format,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+            .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+            .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+        },
+        {
+            .format = state.depth_format,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+            .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+        }
     };
     VkAttachmentReference color_reference = {
         .attachment = 0,
         .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
     };
+    VkAttachmentReference depth_reference = {
+        .attachment = 1,
+        .layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+    };
     VkSubpassDescription subpass = {
         .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
         .colorAttachmentCount = 1,
-        .pColorAttachments = &color_reference
+        .pColorAttachments = &color_reference,
+        .pDepthStencilAttachment = &depth_reference
     };
     VkSubpassDependency dependency = {
         .srcSubpass = VK_SUBPASS_EXTERNAL,
         .dstSubpass = 0,
-        .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-        .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
         .srcAccessMask = 0,
-        .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+        .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                         VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
     };
     VkRenderPassCreateInfo create_info = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
-        .attachmentCount = 1,
-        .pAttachments = &color_attachment,
+        .attachmentCount = (u32)(sizeof(attachments) / sizeof(attachments[0])),
+        .pAttachments = attachments,
         .subpassCount = 1,
         .pSubpasses = &subpass,
         .dependencyCount = 1,
@@ -891,13 +1012,13 @@ static b8 create_graphics_pipeline(void) {
     VkShaderModule vertex_module = VK_NULL_HANDLE;
     VkShaderModule fragment_module = VK_NULL_HANDLE;
     if (!create_shader_module(
-            builtin_triangle_vertex_shader,
-            builtin_triangle_vertex_shader_size,
+            builtin_vertex_color_vertex_shader,
+            builtin_vertex_color_vertex_shader_size,
             &vertex_module
         ) ||
         !create_shader_module(
-            builtin_triangle_fragment_shader,
-            builtin_triangle_fragment_shader_size,
+            builtin_vertex_color_fragment_shader,
+            builtin_vertex_color_fragment_shader_size,
             &fragment_module
         )) {
         if (vertex_module) {
@@ -923,8 +1044,32 @@ static b8 create_graphics_pipeline(void) {
             .pName = "main"
         }
     };
+    VkVertexInputBindingDescription vertex_binding = {
+        .binding = 0,
+        .stride = (u32)sizeof(renderer_vertex),
+        .inputRate = VK_VERTEX_INPUT_RATE_VERTEX
+    };
+    VkVertexInputAttributeDescription vertex_attributes[] = {
+        {
+            .location = 0,
+            .binding = 0,
+            .format = VK_FORMAT_R32G32B32_SFLOAT,
+            .offset = (u32)offsetof(renderer_vertex, position)
+        },
+        {
+            .location = 1,
+            .binding = 0,
+            .format = VK_FORMAT_R32G32B32_SFLOAT,
+            .offset = (u32)offsetof(renderer_vertex, color)
+        }
+    };
     VkPipelineVertexInputStateCreateInfo vertex_input = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .vertexBindingDescriptionCount = 1,
+        .pVertexBindingDescriptions = &vertex_binding,
+        .vertexAttributeDescriptionCount =
+            (u32)(sizeof(vertex_attributes) / sizeof(vertex_attributes[0])),
+        .pVertexAttributeDescriptions = vertex_attributes
     };
     VkPipelineInputAssemblyStateCreateInfo input_assembly = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
@@ -942,7 +1087,7 @@ static b8 create_graphics_pipeline(void) {
         .rasterizerDiscardEnable = VK_FALSE,
         .polygonMode = VK_POLYGON_MODE_FILL,
         .cullMode = VK_CULL_MODE_BACK_BIT,
-        .frontFace = VK_FRONT_FACE_CLOCKWISE,
+        .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
         .depthBiasEnable = VK_FALSE,
         .lineWidth = 1.0f
     };
@@ -950,6 +1095,14 @@ static b8 create_graphics_pipeline(void) {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
         .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
         .sampleShadingEnable = VK_FALSE
+    };
+    VkPipelineDepthStencilStateCreateInfo depth_stencil = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .depthTestEnable = VK_TRUE,
+        .depthWriteEnable = VK_TRUE,
+        .depthCompareOp = VK_COMPARE_OP_LESS,
+        .depthBoundsTestEnable = VK_FALSE,
+        .stencilTestEnable = VK_FALSE
     };
     VkPipelineColorBlendAttachmentState color_attachment = {
         .blendEnable = VK_FALSE,
@@ -972,8 +1125,15 @@ static b8 create_graphics_pipeline(void) {
         .pDynamicStates = dynamic_states
     };
 
+    VkPushConstantRange push_constant_range = {
+        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+        .offset = 0,
+        .size = (u32)sizeof(renderer_push_constants)
+    };
     VkPipelineLayoutCreateInfo layout_create_info = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .pushConstantRangeCount = 1,
+        .pPushConstantRanges = &push_constant_range
     };
     VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
     VkResult result = vkCreatePipelineLayout(
@@ -998,6 +1158,7 @@ static b8 create_graphics_pipeline(void) {
         .pViewportState = &viewport_state,
         .pRasterizationState = &rasterization,
         .pMultisampleState = &multisampling,
+        .pDepthStencilState = &depth_stencil,
         .pColorBlendState = &color_blending,
         .pDynamicState = &dynamic_state,
         .layout = pipeline_layout,
@@ -1037,11 +1198,14 @@ static b8 create_framebuffers(void) {
     }
 
     for (u32 i = 0; i < state.swapchain_image_count; ++i) {
-        VkImageView attachments[] = {state.swapchain_image_views[i]};
+        VkImageView attachments[] = {
+            state.swapchain_image_views[i],
+            state.depth_images[i].view
+        };
         VkFramebufferCreateInfo create_info = {
             .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
             .renderPass = state.render_pass,
-            .attachmentCount = 1,
+            .attachmentCount = (u32)(sizeof(attachments) / sizeof(attachments[0])),
             .pAttachments = attachments,
             .width = state.swapchain_extent.width,
             .height = state.swapchain_extent.height,
@@ -1102,6 +1266,7 @@ static b8 create_framebuffers(void) {
 static b8 create_swapchain_resources(void) {
     if (!create_swapchain() ||
         !create_image_views() ||
+        !create_depth_resources() ||
         !create_render_pass() ||
         !create_graphics_pipeline() ||
         !create_framebuffers()) {
@@ -1142,6 +1307,40 @@ static b8 create_command_resources(void) {
         EPHERROR("Vulkan command buffer allocation failed (%d).", (i32)result);
         return FALSE;
     }
+    return TRUE;
+}
+
+static b8 create_geometry_buffers(void) {
+    if (!vulkan_buffer_upload(
+            state.physical_device,
+            state.device,
+            state.command_pool,
+            state.graphics_queue,
+            cube_vertices,
+            sizeof(cube_vertices),
+            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+            &state.vertex_buffer
+        )) {
+        EPHERROR("Vulkan vertex buffer upload failed.");
+        return FALSE;
+    }
+
+    if (!vulkan_buffer_upload(
+            state.physical_device,
+            state.device,
+            state.command_pool,
+            state.graphics_queue,
+            cube_indices,
+            sizeof(cube_indices),
+            VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+            &state.index_buffer
+        )) {
+        EPHERROR("Vulkan index buffer upload failed.");
+        vulkan_buffer_destroy(state.device, &state.vertex_buffer);
+        return FALSE;
+    }
+
+    state.index_count = (u32)(sizeof(cube_indices) / sizeof(cube_indices[0]));
     return TRUE;
 }
 
@@ -1244,8 +1443,9 @@ static b8 record_command_buffer(VkCommandBuffer command_buffer, u32 image_index)
         return FALSE;
     }
 
-    VkClearValue clear_value = {
-        .color = {{0.025f, 0.04f, 0.07f, 1.0f}}
+    VkClearValue clear_values[] = {
+        {.color = {{0.025f, 0.04f, 0.07f, 1.0f}}},
+        {.depthStencil = {1.0f, 0}}
     };
     VkRenderPassBeginInfo render_pass_info = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
@@ -1255,11 +1455,34 @@ static b8 record_command_buffer(VkCommandBuffer command_buffer, u32 image_index)
             .offset = {0, 0},
             .extent = state.swapchain_extent
         },
-        .clearValueCount = 1,
-        .pClearValues = &clear_value
+        .clearValueCount = (u32)(sizeof(clear_values) / sizeof(clear_values[0])),
+        .pClearValues = clear_values
     };
     vkCmdBeginRenderPass(command_buffer, &render_pass_info, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, state.graphics_pipeline);
+
+    renderer_push_constants push_constants = {
+        .camera_position = {
+            state.camera_position[0],
+            state.camera_position[1],
+            state.camera_position[2],
+            0.0f
+        },
+        .camera_state = {
+            state.camera_yaw,
+            state.camera_pitch,
+            (f32)state.swapchain_extent.width / (f32)state.swapchain_extent.height,
+            (f32)(platform_get_absolute_time() - state.animation_start_time) * 0.7f
+        }
+    };
+    vkCmdPushConstants(
+        command_buffer,
+        state.pipeline_layout,
+        VK_SHADER_STAGE_VERTEX_BIT,
+        0,
+        (u32)sizeof(push_constants),
+        &push_constants
+    );
 
     VkViewport viewport = {
         .x = 0.0f,
@@ -1275,7 +1498,10 @@ static b8 record_command_buffer(VkCommandBuffer command_buffer, u32 image_index)
     };
     vkCmdSetViewport(command_buffer, 0, 1, &viewport);
     vkCmdSetScissor(command_buffer, 0, 1, &scissor);
-    vkCmdDraw(command_buffer, 3, 1, 0, 0);
+    VkDeviceSize vertex_offset = 0;
+    vkCmdBindVertexBuffers(command_buffer, 0, 1, &state.vertex_buffer.handle, &vertex_offset);
+    vkCmdBindIndexBuffer(command_buffer, state.index_buffer.handle, 0, VK_INDEX_TYPE_UINT16);
+    vkCmdDrawIndexed(command_buffer, state.index_count, 1, 0, 0, 0);
     vkCmdEndRenderPass(command_buffer);
 
     result = vkEndCommandBuffer(command_buffer);
@@ -1313,12 +1539,14 @@ b8 renderer_initialize(const char* application_name, platform_state* platform) {
         !create_logical_device() ||
         !create_swapchain_resources() ||
         !create_command_resources() ||
+        !create_geometry_buffers() ||
         !create_sync_resources()) {
         EPHERROR("Vulkan renderer initialization failed.");
         renderer_shutdown();
         return FALSE;
     }
 
+    state.animation_start_time = platform_get_absolute_time();
     state.initialized = TRUE;
     EPHINFO("Vulkan 1.0 renderer initialized.");
     return TRUE;
@@ -1339,6 +1567,10 @@ void renderer_shutdown(void) {
                 vkDestroySemaphore(state.device, state.image_available[i], 0);
             }
         }
+
+        vulkan_buffer_destroy(state.device, &state.index_buffer);
+        vulkan_buffer_destroy(state.device, &state.vertex_buffer);
+        state.index_count = 0;
 
         if (state.command_pool && state.command_buffers[0]) {
             vkFreeCommandBuffers(
@@ -1492,4 +1724,12 @@ void renderer_on_resize(u32 width, u32 height) {
     state.width = width;
     state.height = height;
     state.framebuffer_resized = TRUE;
+}
+
+EPHAPI void renderer_set_camera(f32 x, f32 y, f32 z, f32 yaw, f32 pitch) {
+    state.camera_position[0] = x;
+    state.camera_position[1] = y;
+    state.camera_position[2] = z;
+    state.camera_yaw = yaw;
+    state.camera_pitch = pitch;
 }

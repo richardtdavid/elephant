@@ -14,6 +14,7 @@ typedef struct mock_state {
     b8 renderer_result;
     b8 game_initialize_result;
     b8 game_update_result;
+    b8 request_quit_on_update;
     i32 logging_initialize_calls;
     i32 logging_shutdown_calls;
     i32 platform_startup_calls;
@@ -151,6 +152,9 @@ static b8 game_update(game* game_inst, f32 delta_time) {
     (void)game_inst;
     ++mock.game_update_calls;
     mock.last_delta = delta_time;
+    if (mock.request_quit_on_update) {
+        application_request_quit();
+    }
     return mock.game_update_result;
 }
 
@@ -225,9 +229,23 @@ static int test_game_initialization_cleanup(void) {
     return 0;
 }
 
+static int test_update_can_request_quit(void) {
+    reset_mock();
+    mock.request_quit_on_update = TRUE;
+    game game_inst = create_test_game();
+    if (check(application_create(&game_inst), "quit test should initialize")) return 1;
+    if (check(application_run(), "requested quit should be graceful")) return 1;
+    if (check(mock.game_update_calls == 1, "quit should follow one update")) return 1;
+    if (check(mock.game_render_calls == 0, "render should not run after requested quit")) return 1;
+    if (check(mock.renderer_draw_calls == 0, "draw should not run after requested quit")) return 1;
+    if (check(mock.game_shutdown_calls == 1, "requested quit should clean up")) return 1;
+    return 0;
+}
+
 int main(void) {
     if (test_successful_lifecycle()) return 1;
     if (test_update_failure_propagates()) return 1;
     if (test_game_initialization_cleanup()) return 1;
+    if (test_update_can_request_quit()) return 1;
     return 0;
 }
