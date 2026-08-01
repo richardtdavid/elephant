@@ -1,5 +1,6 @@
 #include "application.h"
 #include "game_types.h"
+#include "input.h"
 #include "logger.h"
 #include "platform/platform.h"
 #include "renderer/renderer.h"
@@ -9,6 +10,7 @@ typedef struct application_state {
     b8 is_running;
     b8 is_suspended;
     b8 logging_initialized;
+    b8 input_initialized;
     b8 platform_initialized;
     b8 renderer_initialized;
     b8 game_initialized;
@@ -35,6 +37,11 @@ static void application_shutdown(void) {
     if (app_state.platform_initialized) {
         platform_shutdown(&app_state.platform);
         app_state.platform_initialized = FALSE;
+    }
+
+    if (app_state.input_initialized) {
+        input_shutdown();
+        app_state.input_initialized = FALSE;
     }
 
     if (app_state.logging_initialized) {
@@ -65,6 +72,12 @@ EPHAPI b8 application_create(game* game_inst) {
         return FALSE;
     }
     app_state.logging_initialized = TRUE;
+
+    if (!input_initialize()) {
+        application_shutdown();
+        return FALSE;
+    }
+    app_state.input_initialized = TRUE;
 
     app_state.is_running = TRUE;
     app_state.is_suspended = FALSE;
@@ -138,6 +151,9 @@ EPHAPI b8 application_run(void) {
             app_state.is_suspended = width == 0 || height == 0;
             renderer_on_resize(width, height);
             app_state.game_inst->on_resize(app_state.game_inst, width, height);
+            if (!app_state.is_running) {
+                break;
+            }
         }
 
         if(!app_state.is_suspended) {
@@ -154,10 +170,18 @@ EPHAPI b8 application_run(void) {
                 break;
             }
 
+            if (!app_state.is_running) {
+                break;
+            }
+
             // call the game's render routine
             if(!app_state.game_inst->render(app_state.game_inst, (f32)delta)) {
                 EPHFATAL("Game render failed, shutting down.");
                 result = FALSE;
+                break;
+            }
+
+            if (!app_state.is_running) {
                 break;
             }
 
@@ -170,8 +194,13 @@ EPHAPI b8 application_run(void) {
             app_state.last_time = platform_get_absolute_time();
             platform_sleep(16);
         }
+        input_update();
     }
 
     application_shutdown();
     return result;
+}
+
+EPHAPI void application_request_quit(void) {
+    app_state.is_running = FALSE;
 }

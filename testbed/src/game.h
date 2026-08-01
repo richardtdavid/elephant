@@ -4,6 +4,11 @@
 
 typedef struct game_state {
     f32 delta_time;
+    f32 camera_x;
+    f32 camera_y;
+    f32 camera_z;
+    f32 camera_yaw;
+    f32 camera_pitch;
 } game_state;
 
 b8 game_initialize(game* game_inst);

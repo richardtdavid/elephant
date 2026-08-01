@@ -2,6 +2,7 @@
 
 #if EPHPLATFORM_LINUX
 
+#include "core/input.h"
 #include "core/logger.h"
 
 #include <errno.h>
@@ -18,10 +19,146 @@ typedef struct internal_state {
     xcb_screen_t* screen;
     xcb_atom_t wm_protocols;
     xcb_atom_t wm_delete_window;
+    xcb_get_keyboard_mapping_reply_t* keyboard_mapping;
+    xcb_keycode_t keyboard_min_keycode;
+    u16 keyboard_keycode_count;
     u32 width;
     u32 height;
     b8 mapped;
 } internal_state;
+
+enum {
+    X11_KEYSYM_BACKSPACE = 0xff08,
+    X11_KEYSYM_TAB = 0xff09,
+    X11_KEYSYM_RETURN = 0xff0d,
+    X11_KEYSYM_ESCAPE = 0xff1b,
+    X11_KEYSYM_LEFT = 0xff51,
+    X11_KEYSYM_UP = 0xff52,
+    X11_KEYSYM_RIGHT = 0xff53,
+    X11_KEYSYM_DOWN = 0xff54,
+    X11_KEYSYM_SHIFT_LEFT = 0xffe1,
+    X11_KEYSYM_SHIFT_RIGHT = 0xffe2,
+    X11_KEYSYM_CONTROL_LEFT = 0xffe3,
+    X11_KEYSYM_CONTROL_RIGHT = 0xffe4,
+    X11_KEYSYM_ALT_LEFT = 0xffe9,
+    X11_KEYSYM_ALT_RIGHT = 0xffea
+};
+
+static b8 refresh_keyboard_mapping(internal_state* state) {
+    const xcb_setup_t* setup = xcb_get_setup(state->connection);
+    u16 keycode_count = (u16)(
+        (u16)setup->max_keycode - (u16)setup->min_keycode + 1U
+    );
+    xcb_get_keyboard_mapping_cookie_t cookie = xcb_get_keyboard_mapping(
+        state->connection,
+        setup->min_keycode,
+        (u8)keycode_count
+    );
+    xcb_generic_error_t* error = 0;
+    xcb_get_keyboard_mapping_reply_t* mapping = xcb_get_keyboard_mapping_reply(
+        state->connection,
+        cookie,
+        &error
+    );
+    if (!mapping) {
+        if (error) {
+            EPHERROR("XCB keyboard mapping request failed with code %u.", error->error_code);
+            free(error);
+        } else {
+            EPHERROR("XCB keyboard mapping request returned no reply.");
+        }
+        return FALSE;
+    }
+    free(error);
+    u32 expected_keysym_count =
+        (u32)keycode_count * (u32)mapping->keysyms_per_keycode;
+    i32 actual_keysym_count = xcb_get_keyboard_mapping_keysyms_length(mapping);
+    if (mapping->keysyms_per_keycode == 0 || actual_keysym_count < 0 ||
+        (u32)actual_keysym_count < expected_keysym_count) {
+        EPHERROR("XCB keyboard mapping reply is truncated.");
+        free(mapping);
+        return FALSE;
+    }
+
+    b8 replaced_existing_mapping = state->keyboard_mapping != 0;
+    free(state->keyboard_mapping);
+    state->keyboard_mapping = mapping;
+    state->keyboard_min_keycode = setup->min_keycode;
+    state->keyboard_keycode_count = keycode_count;
+    if (replaced_existing_mapping) {
+        input_process_keyboard_reset();
+    }
+    return TRUE;
+}
+
+static key_code linux_translate_keysym(xcb_keysym_t keysym) {
+    if (keysym >= 'A' && keysym <= 'Z') {
+        return (key_code)(KEY_A + keysym - 'A');
+    }
+    if (keysym >= 'a' && keysym <= 'z') {
+        return (key_code)(KEY_A + keysym - 'a');
+    }
+    if (keysym >= '0' && keysym <= '9') {
+        return (key_code)(KEY_0 + keysym - '0');
+    }
+
+    switch (keysym) {
+        case X11_KEYSYM_ESCAPE:
+            return KEY_ESCAPE;
+        case ' ':
+            return KEY_SPACE;
+        case X11_KEYSYM_RETURN:
+            return KEY_ENTER;
+        case X11_KEYSYM_TAB:
+            return KEY_TAB;
+        case X11_KEYSYM_BACKSPACE:
+            return KEY_BACKSPACE;
+        case X11_KEYSYM_LEFT:
+            return KEY_LEFT;
+        case X11_KEYSYM_RIGHT:
+            return KEY_RIGHT;
+        case X11_KEYSYM_UP:
+            return KEY_UP;
+        case X11_KEYSYM_DOWN:
+            return KEY_DOWN;
+        case X11_KEYSYM_SHIFT_LEFT:
+            return KEY_LEFT_SHIFT;
+        case X11_KEYSYM_SHIFT_RIGHT:
+            return KEY_RIGHT_SHIFT;
+        case X11_KEYSYM_CONTROL_LEFT:
+            return KEY_LEFT_CONTROL;
+        case X11_KEYSYM_CONTROL_RIGHT:
+            return KEY_RIGHT_CONTROL;
+        case X11_KEYSYM_ALT_LEFT:
+            return KEY_LEFT_ALT;
+        case X11_KEYSYM_ALT_RIGHT:
+            return KEY_RIGHT_ALT;
+        default:
+            return KEY_UNKNOWN;
+    }
+}
+
+static key_code linux_translate_key(const internal_state* state, xcb_keycode_t keycode) {
+    if (!state->keyboard_mapping || keycode < state->keyboard_min_keycode) {
+        return KEY_UNKNOWN;
+    }
+
+    u16 keycode_index = (u16)keycode - (u16)state->keyboard_min_keycode;
+    if (keycode_index >= state->keyboard_keycode_count ||
+        state->keyboard_mapping->keysyms_per_keycode == 0) {
+        return KEY_UNKNOWN;
+    }
+
+    xcb_keysym_t* keysyms = xcb_get_keyboard_mapping_keysyms(state->keyboard_mapping);
+    u32 base_index = (u32)keycode_index * state->keyboard_mapping->keysyms_per_keycode;
+    for (u8 column = 0; column < state->keyboard_mapping->keysyms_per_keycode; ++column) {
+        key_code key = linux_translate_keysym(keysyms[base_index + column]);
+        if (key != KEY_UNKNOWN) {
+            return key;
+        }
+    }
+    return KEY_UNKNOWN;
+}
 
 static b8 intern_atom(internal_state* state, const char* name, xcb_atom_t* atom) {
     xcb_intern_atom_cookie_t cookie = xcb_intern_atom(
@@ -96,11 +233,18 @@ b8 platform_startup(
         return FALSE;
     }
 
+    if (!refresh_keyboard_mapping(state)) {
+        EPHFATAL("Could not load XCB keyboard mapping.");
+        platform_shutdown(plat_state);
+        return FALSE;
+    }
+
     state->window = xcb_generate_id(state->connection);
     u32 value_mask = XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK;
     u32 event_mask = XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE |
-                     XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE |
-                     XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_STRUCTURE_NOTIFY;
+                      XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE |
+                      XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_STRUCTURE_NOTIFY |
+                      XCB_EVENT_MASK_FOCUS_CHANGE;
     u32 values[] = {state->screen->black_pixel, event_mask};
     xcb_void_cookie_t create_cookie = xcb_create_window_checked(
         state->connection,
@@ -181,6 +325,7 @@ void platform_shutdown(platform_state* plat_state) {
         return;
     }
     internal_state* state = (internal_state*)plat_state->internal_state;
+    free(state->keyboard_mapping);
     if (state->connection) {
         if (state->window) {
             xcb_destroy_window(state->connection, state->window);
@@ -198,11 +343,80 @@ platform_message_result platform_pump_messages(platform_state* plat_state) {
     }
     internal_state* state = (internal_state*)plat_state->internal_state;
     xcb_generic_event_t* event = 0;
+    xcb_generic_event_t* pending_event = 0;
     b8 quit_requested = FALSE;
 
-    while ((event = xcb_poll_for_event(state->connection)) != 0) {
+    while ((event = pending_event ? pending_event : xcb_poll_for_event(state->connection)) != 0) {
+        pending_event = 0;
         u8 event_type = event->response_type & 0x7f;
         switch (event_type) {
+            case XCB_KEY_PRESS:
+            case XCB_KEY_RELEASE: {
+                xcb_key_press_event_t* key_event = (xcb_key_press_event_t*)event;
+                if (event_type == XCB_KEY_RELEASE) {
+                    pending_event = xcb_poll_for_queued_event(state->connection);
+                    if (pending_event) {
+                        u8 pending_type = pending_event->response_type & 0x7f;
+                        xcb_key_press_event_t* pending_key = (xcb_key_press_event_t*)pending_event;
+                        if (pending_type == XCB_KEY_PRESS &&
+                            pending_key->detail == key_event->detail &&
+                            pending_key->time == key_event->time) {
+                            free(pending_event);
+                            pending_event = 0;
+                            break;
+                        }
+                    }
+                }
+                input_process_key(
+                    linux_translate_key(state, key_event->detail),
+                    event_type == XCB_KEY_PRESS ? TRUE : FALSE
+                );
+            } break;
+            case XCB_BUTTON_PRESS:
+            case XCB_BUTTON_RELEASE: {
+                xcb_button_press_event_t* button_event = (xcb_button_press_event_t*)event;
+                b8 pressed = event_type == XCB_BUTTON_PRESS ? TRUE : FALSE;
+                input_process_mouse_move(button_event->event_x, button_event->event_y);
+                switch (button_event->detail) {
+                    case 1:
+                        input_process_mouse_button(MOUSE_BUTTON_LEFT, pressed);
+                        break;
+                    case 2:
+                        input_process_mouse_button(MOUSE_BUTTON_MIDDLE, pressed);
+                        break;
+                    case 3:
+                        input_process_mouse_button(MOUSE_BUTTON_RIGHT, pressed);
+                        break;
+                    case 4:
+                        if (pressed) {
+                            input_process_mouse_wheel(1);
+                        }
+                        break;
+                    case 5:
+                        if (pressed) {
+                            input_process_mouse_wheel(-1);
+                        }
+                        break;
+                    default:
+                        break;
+                }
+            } break;
+            case XCB_MOTION_NOTIFY: {
+                xcb_motion_notify_event_t* motion = (xcb_motion_notify_event_t*)event;
+                input_process_mouse_move(motion->event_x, motion->event_y);
+            } break;
+            case XCB_FOCUS_IN:
+                input_process_focus(TRUE);
+                break;
+            case XCB_FOCUS_OUT:
+                input_process_focus(FALSE);
+                break;
+            case XCB_MAPPING_NOTIFY: {
+                xcb_mapping_notify_event_t* mapping = (xcb_mapping_notify_event_t*)event;
+                if (mapping->request == XCB_MAPPING_KEYBOARD && !refresh_keyboard_mapping(state)) {
+                    EPHERROR("Could not refresh XCB keyboard mapping.");
+                }
+            } break;
             case XCB_MAP_NOTIFY:
                 state->mapped = TRUE;
                 break;
@@ -226,6 +440,7 @@ platform_message_result platform_pump_messages(platform_state* plat_state) {
         }
         free(event);
     }
+    free(pending_event);
 
     if (quit_requested) {
         return PLATFORM_MESSAGE_QUIT;

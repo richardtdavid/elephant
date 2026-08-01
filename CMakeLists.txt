@@ -58,7 +58,7 @@ endif()
 set(EPH_SHADER_SOURCE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/engine/src/renderer/shaders")
 set(EPH_GENERATED_SHADER_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated/renderer")
 set(EPH_GENERATED_SHADERS)
-foreach(shader triangle.vert triangle.frag)
+foreach(shader vertex_color.vert vertex_color.frag)
     set(shader_source "${EPH_SHADER_SOURCE_DIRECTORY}/${shader}")
     set(shader_output "${EPH_GENERATED_SHADER_DIRECTORY}/${shader}.inc")
     set(shader_source_argument "${shader_source}")
@@ -94,11 +94,27 @@ set_source_files_properties(
     PROPERTIES OBJECT_DEPENDS "${EPH_GENERATED_SHADERS}"
 )
 
+set(EPH_ASSET_OUTPUT_DIRECTORY "${EPH_OUTPUT_DIRECTORY}/assets/textures")
+file(MAKE_DIRECTORY "${EPH_ASSET_OUTPUT_DIRECTORY}")
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/textures/checker.ppm"
+    "${EPH_ASSET_OUTPUT_DIRECTORY}/checker.ppm"
+    COPYONLY
+)
+
 set(ENGINE_SOURCES
     engine/src/core/application.c
+    engine/src/core/input.c
     engine/src/core/logger.c
+    engine/src/platform/platform_path.c
     engine/src/renderer/builtin_shaders.c
     engine/src/renderer/renderer.c
+    engine/src/renderer/vulkan_buffer.c
+    engine/src/renderer/vulkan_image.c
+    engine/src/renderer/vulkan_material.c
+    engine/src/renderer/vulkan_mesh.c
+    engine/src/renderer/vulkan_texture.c
+    engine/src/resources/image_asset.c
 )
 
 if(WIN32)
@@ -140,6 +156,9 @@ add_executable(testbed
 )
 target_include_directories(testbed PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/testbed/src")
 target_link_libraries(testbed PRIVATE engine)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(testbed PRIVATE m)
+endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_target_properties(testbed PROPERTIES
@@ -151,6 +170,7 @@ endif()
 if(BUILD_TESTING)
     add_executable(application_lifecycle_test
         engine/src/core/application.c
+        engine/src/core/input.c
         tests/application_lifecycle_test.c
     )
     target_compile_definitions(application_lifecycle_test PRIVATE EPH_STATIC)
@@ -160,4 +180,56 @@ if(BUILD_TESTING)
     )
     target_link_libraries(application_lifecycle_test PRIVATE Vulkan::Headers)
     add_test(NAME application_lifecycle COMMAND application_lifecycle_test)
+
+    add_executable(input_test
+        engine/src/core/input.c
+        tests/input_test.c
+    )
+    target_compile_definitions(input_test PRIVATE EPH_STATIC)
+    target_include_directories(input_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/engine/src")
+    add_test(NAME input_state COMMAND input_test)
+
+    add_executable(vulkan_texture_test
+        engine/src/renderer/vulkan_texture.c
+        engine/src/renderer/vulkan_image.c
+        engine/src/renderer/vulkan_buffer.c
+        tests/vulkan_texture_test.c
+    )
+    target_compile_definitions(vulkan_texture_test PRIVATE EPH_STATIC)
+    target_include_directories(
+        vulkan_texture_test
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/engine/src"
+    )
+    target_link_libraries(vulkan_texture_test PRIVATE Vulkan::Headers)
+    add_test(NAME vulkan_texture COMMAND vulkan_texture_test)
+
+    add_executable(vulkan_resources_test
+        engine/src/renderer/vulkan_material.c
+        engine/src/renderer/vulkan_mesh.c
+        tests/vulkan_resources_test.c
+    )
+    target_compile_definitions(vulkan_resources_test PRIVATE EPH_STATIC)
+    target_include_directories(
+        vulkan_resources_test
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/engine/src"
+    )
+    target_link_libraries(vulkan_resources_test PRIVATE Vulkan::Headers)
+    add_test(NAME vulkan_resources COMMAND vulkan_resources_test)
+
+    add_executable(image_asset_test
+        engine/src/platform/platform_path.c
+        engine/src/resources/image_asset.c
+        tests/image_asset_test.c
+    )
+    target_compile_definitions(
+        image_asset_test
+        PRIVATE EPH_STATIC ${EPH_PLATFORM_FEATURE_DEFINITION}
+    )
+    target_include_directories(
+        image_asset_test
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/engine/src"
+    )
+    target_link_libraries(image_asset_test PRIVATE Vulkan::Headers)
+    add_test(NAME image_asset COMMAND image_asset_test)
+    set_tests_properties(image_asset PROPERTIES WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()

@@ -1,6 +1,6 @@
 # Elephant Engine
 
-Elephant is an experimental C17 game-engine scaffold with a Vulkan 1.0 triangle renderer. It currently creates a native window, initializes Vulkan, renders an interpolated RGB triangle, presents the swapchain, handles resize, and shuts down through a callback-based game lifecycle.
+Elephant is an experimental C17 game-engine scaffold with a Vulkan 1.0 renderer. It currently creates a native window, loads a texture asset, uploads indexed geometry and texture data to device-local GPU memory, renders a depth-tested textured cube, provides keyboard/mouse camera controls, presents the swapchain, handles resize, and shuts down through a callback-based game lifecycle.
 
 The project is under active development and is not production-ready.
 
@@ -12,21 +12,29 @@ The project is under active development and is not production-ready.
 - Vulkan instance, surface, physical and logical device selection
 - Swapchain, image views, render pass, graphics pipeline, framebuffers, and presentation
 - Build-time GLSL compilation and embedded SPIR-V shaders
-- Vertex-buffer-free RGB triangle generated with `gl_VertexIndex`
+- Device-local vertex and index buffers populated through staging uploads
+- Strict P3 PPM image loading with owned RGBA8 pixels
+- RGBA8 texture staging, image layout transitions, and linear sampling
+- Combined image-sampler descriptor layout, pool, and set
+- Reusable indexed mesh and sampled material GPU resources
+- Per-swapchain depth attachments
+- Rotating indexed checker-textured cube rendered with push constants and `vkCmdDrawIndexed`
+- Platform-neutral keyboard and mouse state with edge detection
+- Keyboard and right-mouse camera controls
 - Two frames in flight with semaphores and fences
 - Swapchain recreation after resize or out-of-date presentation
 - Monotonic frame delta timing
 - Colored logging, assertions, and deterministic shutdown
 - Mocked application lifecycle tests through CTest
 
-No vertex/index buffers, input abstraction, asset system, or scene system exists yet.
+No general asset, controller, audio, or scene system exists yet.
 
 ## Platform Status
 
 | Platform | Window backend | Status |
 | --- | --- | --- |
-| Windows x86-64 | Win32 | MSVC build, triangle rendering, resize, and clean shutdown verified |
-| Linux x86-64 | XCB | CMake build and triangle smoke test verified; requires an X11/XWayland session |
+| Windows x86-64 | Win32 | MSVC build, textured 3D rendering, camera input, and clean shutdown verified |
+| Linux x86-64 | XCB | CMake build and textured-rendering smoke test verified; requires an X11/XWayland session |
 
 ## Prerequisites
 
@@ -82,7 +90,8 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build --parallel
 ```
 
-CMake writes the engine library and testbed executable to `build/bin` for both single-config and multi-config generators.
+CMake writes the engine library and testbed executable to `build/bin` for both single-config and multi-config generators. It copies runtime texture assets to `build/bin/assets/textures`; the renderer resolves them relative to the executable rather than the process working directory.
+
 During the build, `glslc` compiles the GLSL shaders to numeric SPIR-V includes under `build/generated/renderer`. The engine embeds those arrays, so no shader files are required beside the executable at runtime. Set `EPH_GLSLC_EXECUTABLE` when `glslc` is not discoverable through `PATH` or `VULKAN_SDK`:
 
 ```bash
@@ -103,13 +112,25 @@ Linux:
 ./build/bin/testbed
 ```
 
-A successful run opens an `Elephant Engine Testbed` window with an interpolated RGB triangle over a dark blue Vulkan clear color. Resize should preserve rendering. Closing the window should exit cleanly.
+A successful run opens an `Elephant Engine Testbed` window with a rotating, depth-tested checker-textured cube over a dark blue Vulkan clear color. Resize should preserve rendering. Closing the window should exit cleanly.
+
+### Controls
+
+| Input | Action |
+| --- | --- |
+| `W` / `S` | Move forward / backward |
+| `A` / `D` | Strafe left / right |
+| `Q` / `E` | Move down / up |
+| Arrow keys | Look around |
+| Right mouse drag | Look around |
+| Shift | Move faster |
+| Escape | Exit |
 
 Debug builds use `VK_LAYER_KHRONOS_validation` when installed. The engine logs a warning and continues when that optional layer is unavailable.
 
 ## Test
 
-Lifecycle tests use mocked platform and renderer implementations, so they do not require a window or GPU:
+Lifecycle, input-state, image-asset, and mocked texture/mesh/material tests do not require a window or GPU:
 
 ```bash
 ctest --test-dir build --output-on-failure
@@ -138,9 +159,11 @@ The testbed supplies configuration and game callbacks. The application layer own
 ## Repository Layout
 
 ```text
-engine/src/core/       Application lifecycle, logging, assertions
+engine/src/core/       Application lifecycle, input, logging, assertions
 engine/src/platform/   Win32 and XCB implementations
-engine/src/renderer/   Vulkan renderer, GLSL, and embedded shader declarations
+engine/src/renderer/   Vulkan renderer, GPU meshes/materials, GLSL, and embedded shader declarations
+engine/src/resources/  CPU-side asset loading and ownership
+assets/textures/       Runtime texture source assets
 testbed/src/           Example game callbacks and executable entry
 .vscode/               CMake build and debugger tasks
 build/                 Generated CMake output and numeric SPIR-V includes, ignored by Git
@@ -148,19 +171,19 @@ build/                 Generated CMake output and numeric SPIR-V includes, ignor
 
 ## Known Limitations
 
-- Renderer only draws one hard-coded triangle and has no vertex or index buffers.
-- No keyboard, mouse, controller, audio, resource, or scene APIs.
+- Renderer only draws one hard-coded mesh with one PPM material; no model or scene abstraction exists.
+- Camera controls are testbed-level and have no collision or configurable bindings.
+- No controller, audio, resource, or scene APIs.
 - Linux backend supports XCB, not native Wayland.
 - Windows CI and `clang-cl` builds remain unverified.
 - Renderer state is single-instance and main-thread only.
 
 ## Roadmap
 
-1. Add indexed geometry with a depth buffer.
-2. Add platform-neutral events, keyboard/mouse input, and camera controls.
-3. Add explicit GPU resource ownership, staging uploads, textures, and descriptors.
-4. Load a textured glTF scene.
-5. Add renderer tests, sanitizers, and Windows CI.
+1. Add PNG decoding and glTF parsing.
+2. Load a textured glTF scene through mesh/material resources.
+3. Add event dispatch, controller support, and configurable bindings.
+4. Add renderer tests, sanitizers, and Windows CI.
 
 ## License
 
