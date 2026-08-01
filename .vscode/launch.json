@@ -1,29 +1,28 @@
 {
-  // Use IntelliSense to learn about possible attributes.
-  // Hover to view descriptions of existing attributes.
-  // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
   "version": "0.2.0",
   "configurations": [
     {
       "name": "(Windows) Launch",
       "type": "cppvsdbg",
       "request": "launch",
-      "program": "${workspaceFolder}/bin/testbed.exe",
+      "program": "${workspaceFolder}/build/bin/testbed.exe",
       "args": [],
       "stopAtEntry": false,
-      "cwd": "${workspaceFolder}/bin/",
+      "cwd": "${workspaceFolder}/build/bin",
       "environment": [],
-      "console": "newExternalWindow"
+      "console": "newExternalWindow",
+      "preLaunchTask": "CMake: Build"
     },
     {
       "name": "(Linux) Launch",
       "type": "cppdbg",
       "request": "launch",
-      "program": "${workspaceFolder}/bin/testbed",
+      "program": "${workspaceFolder}/build/bin/testbed",
       "args": [],
       "stopAtEntry": false,
-      "cwd": "${workspaceFolder}/bin/",
-      "environment": []
+      "cwd": "${workspaceFolder}/build/bin",
+      "environment": [],
+      "preLaunchTask": "CMake: Build"
     }
   ]
 }

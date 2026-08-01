@@ -1,13 +1,15 @@
-#pragma once 
+#pragma once
 #include "defines.h"
 
-#define   LOG_WARN_ENABLED 1
-#define   LOG_INFO_ENABLED 1
-#define   LOG_DEBUG_ENABLED 1 
-#define   LOG_TRACE_ENABLED 1
+#define LOG_WARN_ENABLED 1
+#define LOG_INFO_ENABLED 1
+#define LOG_DEBUG_ENABLED 1
+#define LOG_TRACE_ENABLED 1
 
 // disable debug and trace logging for release builds
-#if EPHRELEASE == 1
+#if defined(EPHRELEASE)
+#undef LOG_DEBUG_ENABLED
+#undef LOG_TRACE_ENABLED
 #define LOG_DEBUG_ENABLED 0
 #define LOG_TRACE_ENABLED 0
 #endif
@@ -19,49 +21,49 @@ typedef enum log_level {
     LOG_LEVEL_INFO = 3,
     LOG_LEVEL_DEBUG = 4,
     LOG_LEVEL_TRACE = 5,
-} log_level; 
+} log_level;
 
-b8 initialize_logging();
-void shutdown_logging();
+b8 initialize_logging(void);
+void shutdown_logging(void);
 
 EPHAPI void log_output(log_level level, const char* message, ...);
 
 // logs a fatal-level message
-#define EPHFATAL(message, ...) log_output(LOG_LEVEL_FATAL, message, ##__VA_ARGS__);
+#define EPHFATAL(...) log_output(LOG_LEVEL_FATAL, __VA_ARGS__)
 
 #ifndef EPHERROR
 // logs an error-level message
-#define EPHERROR(message, ...) log_output(LOG_LEVEL_ERROR, message, ##__VA_ARGS__);
+#define EPHERROR(...) log_output(LOG_LEVEL_ERROR, __VA_ARGS__)
 #endif
 
 #if LOG_WARN_ENABLED == 1
 // logs a warning-level message
-#define EPHWARN(message, ...) log_output(LOG_LEVEL_WARN, message, ##__VA_ARGS__);
+#define EPHWARN(...) log_output(LOG_LEVEL_WARN, __VA_ARGS__)
 #else
 // does nothing when LOG_WARN_ENABLED != 1
-#define EPHWARN(message, ...);
+#define EPHWARN(...) ((void)0)
 #endif
 
 #if LOG_INFO_ENABLED == 1
 // logs a info-level message
-#define EPHINFO(message, ...) log_output(LOG_LEVEL_INFO, message, ##__VA_ARGS__);
+#define EPHINFO(...) log_output(LOG_LEVEL_INFO, __VA_ARGS__)
 #else
 // does nothing when LOG_INFO_ENABLED != 1
-#define EPHINFO(message, ...);
+#define EPHINFO(...) ((void)0)
 #endif
 
 #if LOG_DEBUG_ENABLED == 1
 // logs a debug-level message
-#define EPHDEBUG(message, ...) log_output(LOG_LEVEL_DEBUG, message, ##__VA_ARGS__);
+#define EPHDEBUG(...) log_output(LOG_LEVEL_DEBUG, __VA_ARGS__)
 #else
 // does nothing when LOG_DEBUG_ENABLED != 1
-#define EPHDEBUG(message, ...);
+#define EPHDEBUG(...) ((void)0)
 #endif
 
 #if LOG_TRACE_ENABLED == 1
 // logs a trace-level message
-#define EPHTRACE(message, ...) log_output(LOG_LEVEL_TRACE, message, ##__VA_ARGS__);
+#define EPHTRACE(...) log_output(LOG_LEVEL_TRACE, __VA_ARGS__)
 #else
 // does nothing when LOG_TRACE_ENABLED != 1
-#define EPHTRACE(message, ...);
+#define EPHTRACE(...) ((void)0)
 #endif
