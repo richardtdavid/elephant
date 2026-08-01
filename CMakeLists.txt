@@ -94,15 +94,25 @@ set_source_files_properties(
     PROPERTIES OBJECT_DEPENDS "${EPH_GENERATED_SHADERS}"
 )
 
+set(EPH_ASSET_OUTPUT_DIRECTORY "${EPH_OUTPUT_DIRECTORY}/assets/textures")
+file(MAKE_DIRECTORY "${EPH_ASSET_OUTPUT_DIRECTORY}")
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/textures/checker.ppm"
+    "${EPH_ASSET_OUTPUT_DIRECTORY}/checker.ppm"
+    COPYONLY
+)
+
 set(ENGINE_SOURCES
     engine/src/core/application.c
     engine/src/core/input.c
     engine/src/core/logger.c
+    engine/src/platform/platform_path.c
     engine/src/renderer/builtin_shaders.c
     engine/src/renderer/renderer.c
     engine/src/renderer/vulkan_buffer.c
     engine/src/renderer/vulkan_image.c
     engine/src/renderer/vulkan_texture.c
+    engine/src/resources/image_asset.c
 )
 
 if(WIN32)
@@ -190,4 +200,21 @@ if(BUILD_TESTING)
     )
     target_link_libraries(vulkan_texture_test PRIVATE Vulkan::Headers)
     add_test(NAME vulkan_texture COMMAND vulkan_texture_test)
+
+    add_executable(image_asset_test
+        engine/src/platform/platform_path.c
+        engine/src/resources/image_asset.c
+        tests/image_asset_test.c
+    )
+    target_compile_definitions(
+        image_asset_test
+        PRIVATE EPH_STATIC ${EPH_PLATFORM_FEATURE_DEFINITION}
+    )
+    target_include_directories(
+        image_asset_test
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/engine/src"
+    )
+    target_link_libraries(image_asset_test PRIVATE Vulkan::Headers)
+    add_test(NAME image_asset COMMAND image_asset_test)
+    set_tests_properties(image_asset PROPERTIES WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
 endif()

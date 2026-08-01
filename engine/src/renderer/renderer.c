@@ -5,6 +5,7 @@
 #include "renderer/vulkan_buffer.h"
 #include "renderer/vulkan_image.h"
 #include "renderer/vulkan_texture.h"
+#include "resources/image_asset.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -1402,41 +1403,40 @@ static b8 create_geometry_buffers(void) {
 }
 
 static b8 create_checker_texture(void) {
-    enum {
-        TEXTURE_WIDTH = 64,
-        TEXTURE_HEIGHT = 64,
-        TEXTURE_CHANNELS = 4,
-        CHECKER_SIZE = 8
-    };
-    u64 pixel_data_size = TEXTURE_WIDTH * TEXTURE_HEIGHT * TEXTURE_CHANNELS;
-    u8* pixels = platform_allocate(pixel_data_size, FALSE);
-    if (!pixels) {
-        EPHERROR("Could not allocate checker texture pixels.");
+    char* executable_directory = platform_get_executable_directory();
+    if (!executable_directory) {
+        EPHERROR("Could not resolve the executable directory for texture assets.");
         return FALSE;
     }
 
-    for (u32 y = 0; y < TEXTURE_HEIGHT; ++y) {
-        for (u32 x = 0; x < TEXTURE_WIDTH; ++x) {
-            b8 alternate = ((x / CHECKER_SIZE) + (y / CHECKER_SIZE)) % 2U != 0;
-            u64 offset = ((u64)y * TEXTURE_WIDTH + x) * TEXTURE_CHANNELS;
-            pixels[offset + 0] = alternate ? 24 : 240;
-            pixels[offset + 1] = alternate ? 110 : 240;
-            pixels[offset + 2] = alternate ? 220 : 240;
-            pixels[offset + 3] = 255;
-        }
+    char* asset_path = platform_path_join(
+        executable_directory,
+        "assets/textures/checker.ppm"
+    );
+    platform_free(executable_directory, FALSE);
+    if (!asset_path) {
+        EPHERROR("Could not allocate the texture asset path.");
+        return FALSE;
     }
 
+    image_asset image = {0};
+    if (!image_asset_load_ppm(asset_path, &image)) {
+        EPHERROR("Could not load checker texture asset at '%s'.", asset_path);
+        platform_free(asset_path, FALSE);
+        return FALSE;
+    }
+    platform_free(asset_path, FALSE);
     b8 result = vulkan_texture_create_rgba8(
         state.physical_device,
         state.device,
         state.command_pool,
         state.graphics_queue,
-        TEXTURE_WIDTH,
-        TEXTURE_HEIGHT,
-        pixels,
+        image.width,
+        image.height,
+        image.pixels,
         &state.checker_texture
     );
-    platform_free(pixels, FALSE);
+    image_asset_destroy(&image);
     if (!result) {
         EPHERROR("Vulkan checker texture creation failed.");
         return FALSE;

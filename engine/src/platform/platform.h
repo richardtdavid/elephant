@@ -24,6 +24,8 @@ b8 platform_startup(
 void platform_shutdown(platform_state* plat_state);
 platform_message_result platform_pump_messages(platform_state* plat_state);
 b8 platform_get_window_size(platform_state* plat_state, u32* width, u32* height);
+char* platform_get_executable_directory(void);
+char* platform_path_join(const char* directory, const char* relative_path);
 
 const char* platform_get_vulkan_surface_extension(void);
 b8 platform_create_vulkan_surface(
