@@ -34,9 +34,70 @@ add_compile_definitions(
 
 find_package(Vulkan REQUIRED)
 
+find_program(
+    EPH_GLSLC_EXECUTABLE
+    NAMES glslc glslc.exe
+    HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin"
+    DOC "Path to the glslc shader compiler"
+)
+if(NOT EPH_GLSLC_EXECUTABLE)
+    message(FATAL_ERROR
+        "glslc was not found. Install it or set EPH_GLSLC_EXECUTABLE to its path."
+    )
+endif()
+
+string(TOLOWER "${EPH_GLSLC_EXECUTABLE}" EPH_GLSLC_EXECUTABLE_LOWER)
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND EPH_GLSLC_EXECUTABLE_LOWER MATCHES "\\.exe$")
+    find_program(EPH_WSLPATH_EXECUTABLE NAMES wslpath)
+    if(NOT EPH_WSLPATH_EXECUTABLE)
+        message(FATAL_ERROR "A Windows glslc executable under Linux requires wslpath.")
+    endif()
+    set(EPH_GLSLC_USES_WINDOWS_PATHS TRUE)
+endif()
+
+set(EPH_SHADER_SOURCE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/engine/src/renderer/shaders")
+set(EPH_GENERATED_SHADER_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated/renderer")
+set(EPH_GENERATED_SHADERS)
+foreach(shader triangle.vert triangle.frag)
+    set(shader_source "${EPH_SHADER_SOURCE_DIRECTORY}/${shader}")
+    set(shader_output "${EPH_GENERATED_SHADER_DIRECTORY}/${shader}.inc")
+    set(shader_source_argument "${shader_source}")
+    set(shader_output_argument "${shader_output}")
+    if(EPH_GLSLC_USES_WINDOWS_PATHS)
+        execute_process(
+            COMMAND "${EPH_WSLPATH_EXECUTABLE}" -w "${shader_source}"
+            OUTPUT_VARIABLE shader_source_argument
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            COMMAND_ERROR_IS_FATAL ANY
+        )
+        execute_process(
+            COMMAND "${EPH_WSLPATH_EXECUTABLE}" -w "${shader_output}"
+            OUTPUT_VARIABLE shader_output_argument
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            COMMAND_ERROR_IS_FATAL ANY
+        )
+    endif()
+    add_custom_command(
+        OUTPUT "${shader_output}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${EPH_GENERATED_SHADER_DIRECTORY}"
+        COMMAND "${EPH_GLSLC_EXECUTABLE}" -mfmt=num -o "${shader_output_argument}" "${shader_source_argument}"
+        DEPENDS "${shader_source}"
+        COMMENT "Compiling ${shader} to embedded SPIR-V"
+        VERBATIM
+    )
+    list(APPEND EPH_GENERATED_SHADERS "${shader_output}")
+endforeach()
+set_source_files_properties(${EPH_GENERATED_SHADERS} PROPERTIES GENERATED TRUE)
+add_custom_target(builtin_shaders_generated DEPENDS ${EPH_GENERATED_SHADERS})
+set_source_files_properties(
+    engine/src/renderer/builtin_shaders.c
+    PROPERTIES OBJECT_DEPENDS "${EPH_GENERATED_SHADERS}"
+)
+
 set(ENGINE_SOURCES
     engine/src/core/application.c
     engine/src/core/logger.c
+    engine/src/renderer/builtin_shaders.c
     engine/src/renderer/renderer.c
 )
 
@@ -54,12 +115,17 @@ else()
 endif()
 
 add_library(engine SHARED ${ENGINE_SOURCES})
+add_dependencies(engine builtin_shaders_generated)
 set_target_properties(engine PROPERTIES C_VISIBILITY_PRESET hidden)
 target_compile_definitions(
     engine
     PRIVATE EPHEXPORT ${EPH_PLATFORM_DEFINITION} ${EPH_PLATFORM_FEATURE_DEFINITION}
 )
-target_include_directories(engine PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine/src")
+target_include_directories(
+    engine
+    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine/src"
+    PRIVATE "${EPH_GENERATED_SHADER_DIRECTORY}"
+)
 target_link_libraries(engine PUBLIC Vulkan::Vulkan)
 
 if(WIN32)
