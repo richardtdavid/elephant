@@ -16,6 +16,7 @@ The project is under active development and is not production-ready.
 - Strict P3 PPM image loading with owned RGBA8 pixels
 - RGBA8 texture staging, image layout transitions, and linear sampling
 - Combined image-sampler descriptor layout, pool, and set
+- Reusable indexed mesh and sampled material GPU resources
 - Per-swapchain depth attachments
 - Rotating indexed checker-textured cube rendered with push constants and `vkCmdDrawIndexed`
 - Platform-neutral keyboard and mouse state with edge detection
@@ -129,7 +130,7 @@ Debug builds use `VK_LAYER_KHRONOS_validation` when installed. The engine logs a
 
 ## Test
 
-Lifecycle, input-state, image-asset, and mocked texture-resource tests do not require a window or GPU:
+Lifecycle, input-state, image-asset, and mocked texture/mesh/material tests do not require a window or GPU:
 
 ```bash
 ctest --test-dir build --output-on-failure
@@ -160,7 +161,7 @@ The testbed supplies configuration and game callbacks. The application layer own
 ```text
 engine/src/core/       Application lifecycle, input, logging, assertions
 engine/src/platform/   Win32 and XCB implementations
-engine/src/renderer/   Vulkan renderer, GPU buffers/images, GLSL, and embedded shader declarations
+engine/src/renderer/   Vulkan renderer, GPU meshes/materials, GLSL, and embedded shader declarations
 engine/src/resources/  CPU-side asset loading and ownership
 assets/textures/       Runtime texture source assets
 testbed/src/           Example game callbacks and executable entry
@@ -170,7 +171,7 @@ build/                 Generated CMake output and numeric SPIR-V includes, ignor
 
 ## Known Limitations
 
-- Renderer only draws one cube with one PPM texture and has no mesh/material abstraction.
+- Renderer only draws one hard-coded mesh with one PPM material; no model or scene abstraction exists.
 - Camera controls are testbed-level and have no collision or configurable bindings.
 - No controller, audio, resource, or scene APIs.
 - Linux backend supports XCB, not native Wayland.
@@ -179,8 +180,8 @@ build/                 Generated CMake output and numeric SPIR-V includes, ignor
 
 ## Roadmap
 
-1. Introduce mesh/material resources and broader image-format support.
-2. Load a textured glTF scene.
+1. Add PNG decoding and glTF parsing.
+2. Load a textured glTF scene through mesh/material resources.
 3. Add event dispatch, controller support, and configurable bindings.
 4. Add renderer tests, sanitizers, and Windows CI.
 

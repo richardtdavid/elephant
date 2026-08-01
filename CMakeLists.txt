@@ -111,6 +111,8 @@ set(ENGINE_SOURCES
     engine/src/renderer/renderer.c
     engine/src/renderer/vulkan_buffer.c
     engine/src/renderer/vulkan_image.c
+    engine/src/renderer/vulkan_material.c
+    engine/src/renderer/vulkan_mesh.c
     engine/src/renderer/vulkan_texture.c
     engine/src/resources/image_asset.c
 )
@@ -200,6 +202,19 @@ if(BUILD_TESTING)
     )
     target_link_libraries(vulkan_texture_test PRIVATE Vulkan::Headers)
     add_test(NAME vulkan_texture COMMAND vulkan_texture_test)
+
+    add_executable(vulkan_resources_test
+        engine/src/renderer/vulkan_material.c
+        engine/src/renderer/vulkan_mesh.c
+        tests/vulkan_resources_test.c
+    )
+    target_compile_definitions(vulkan_resources_test PRIVATE EPH_STATIC)
+    target_include_directories(
+        vulkan_resources_test
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/engine/src"
+    )
+    target_link_libraries(vulkan_resources_test PRIVATE Vulkan::Headers)
+    add_test(NAME vulkan_resources COMMAND vulkan_resources_test)
 
     add_executable(image_asset_test
         engine/src/platform/platform_path.c

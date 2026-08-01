@@ -2,9 +2,9 @@
 
 #include "core/logger.h"
 #include "renderer/builtin_shaders.h"
-#include "renderer/vulkan_buffer.h"
 #include "renderer/vulkan_image.h"
-#include "renderer/vulkan_texture.h"
+#include "renderer/vulkan_material.h"
+#include "renderer/vulkan_mesh.h"
 #include "resources/image_asset.h"
 
 #include <stddef.h>
@@ -101,16 +101,12 @@ typedef struct renderer_state {
     VkRenderPass render_pass;
     VkPipelineLayout pipeline_layout;
     VkPipeline graphics_pipeline;
-    VkDescriptorSetLayout texture_descriptor_layout;
-    VkDescriptorPool descriptor_pool;
-    VkDescriptorSet texture_descriptor_set;
+    VkDescriptorSetLayout material_descriptor_layout;
 
     VkCommandPool command_pool;
     VkCommandBuffer command_buffers[FRAMES_IN_FLIGHT];
-    vulkan_buffer vertex_buffer;
-    vulkan_buffer index_buffer;
-    vulkan_texture checker_texture;
-    u32 index_count;
+    vulkan_mesh cube_mesh;
+    vulkan_material checker_material;
     VkSemaphore image_available[FRAMES_IN_FLIGHT];
     VkFence in_flight[FRAMES_IN_FLIGHT];
     u32 current_frame;
@@ -1036,28 +1032,6 @@ static b8 create_shader_module(const u32* code, u64 code_size, VkShaderModule* m
     return TRUE;
 }
 
-static b8 create_texture_descriptor_layout(void) {
-    VkDescriptorSetLayoutBinding sampler_binding = {
-        .binding = 0,
-        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-        .descriptorCount = 1,
-        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT
-    };
-    VkDescriptorSetLayoutCreateInfo create_info = {
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = 1,
-        .pBindings = &sampler_binding
-    };
-    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
-    VkResult result = vkCreateDescriptorSetLayout(state.device, &create_info, 0, &layout);
-    if (result != VK_SUCCESS) {
-        EPHERROR("Vulkan texture descriptor layout creation failed (%d).", (i32)result);
-        return FALSE;
-    }
-    state.texture_descriptor_layout = layout;
-    return TRUE;
-}
-
 static b8 create_graphics_pipeline(void) {
     VkShaderModule vertex_module = VK_NULL_HANDLE;
     VkShaderModule fragment_module = VK_NULL_HANDLE;
@@ -1189,7 +1163,7 @@ static b8 create_graphics_pipeline(void) {
     VkPipelineLayoutCreateInfo layout_create_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
         .setLayoutCount = 1,
-        .pSetLayouts = &state.texture_descriptor_layout,
+        .pSetLayouts = &state.material_descriptor_layout,
         .pushConstantRangeCount = 1,
         .pPushConstantRanges = &push_constant_range
     };
@@ -1368,41 +1342,26 @@ static b8 create_command_resources(void) {
     return TRUE;
 }
 
-static b8 create_geometry_buffers(void) {
-    if (!vulkan_buffer_upload(
+static b8 create_cube_mesh(void) {
+    if (!vulkan_mesh_create(
             state.physical_device,
             state.device,
             state.command_pool,
             state.graphics_queue,
             cube_vertices,
             sizeof(cube_vertices),
-            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-            &state.vertex_buffer
-        )) {
-        EPHERROR("Vulkan vertex buffer upload failed.");
-        return FALSE;
-    }
-
-    if (!vulkan_buffer_upload(
-            state.physical_device,
-            state.device,
-            state.command_pool,
-            state.graphics_queue,
             cube_indices,
-            sizeof(cube_indices),
-            VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-            &state.index_buffer
+            (u32)(sizeof(cube_indices) / sizeof(cube_indices[0])),
+            VK_INDEX_TYPE_UINT16,
+            &state.cube_mesh
         )) {
-        EPHERROR("Vulkan index buffer upload failed.");
-        vulkan_buffer_destroy(state.device, &state.vertex_buffer);
+        EPHERROR("Vulkan cube mesh creation failed.");
         return FALSE;
     }
-
-    state.index_count = (u32)(sizeof(cube_indices) / sizeof(cube_indices[0]));
     return TRUE;
 }
 
-static b8 create_checker_texture(void) {
+static b8 create_checker_material(void) {
     char* executable_directory = platform_get_executable_directory();
     if (!executable_directory) {
         EPHERROR("Could not resolve the executable directory for texture assets.");
@@ -1426,76 +1385,22 @@ static b8 create_checker_texture(void) {
         return FALSE;
     }
     platform_free(asset_path, FALSE);
-    b8 result = vulkan_texture_create_rgba8(
+    b8 result = vulkan_material_create_rgba8(
         state.physical_device,
         state.device,
         state.command_pool,
         state.graphics_queue,
+        state.material_descriptor_layout,
         image.width,
         image.height,
         image.pixels,
-        &state.checker_texture
+        &state.checker_material
     );
     image_asset_destroy(&image);
     if (!result) {
-        EPHERROR("Vulkan checker texture creation failed.");
+        EPHERROR("Vulkan checker material creation failed.");
         return FALSE;
     }
-    return TRUE;
-}
-
-static b8 create_texture_descriptors(void) {
-    VkDescriptorPoolSize pool_size = {
-        .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-        .descriptorCount = 1
-    };
-    VkDescriptorPoolCreateInfo pool_create_info = {
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = 1,
-        .poolSizeCount = 1,
-        .pPoolSizes = &pool_size
-    };
-    VkDescriptorPool descriptor_pool = VK_NULL_HANDLE;
-    VkResult result = vkCreateDescriptorPool(
-        state.device,
-        &pool_create_info,
-        0,
-        &descriptor_pool
-    );
-    if (result != VK_SUCCESS) {
-        EPHERROR("Vulkan texture descriptor pool creation failed (%d).", (i32)result);
-        return FALSE;
-    }
-    state.descriptor_pool = descriptor_pool;
-
-    VkDescriptorSetAllocateInfo allocation_info = {
-        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-        .descriptorPool = state.descriptor_pool,
-        .descriptorSetCount = 1,
-        .pSetLayouts = &state.texture_descriptor_layout
-    };
-    VkDescriptorSet descriptor_set = VK_NULL_HANDLE;
-    result = vkAllocateDescriptorSets(state.device, &allocation_info, &descriptor_set);
-    if (result != VK_SUCCESS) {
-        EPHERROR("Vulkan texture descriptor allocation failed (%d).", (i32)result);
-        return FALSE;
-    }
-    state.texture_descriptor_set = descriptor_set;
-
-    VkDescriptorImageInfo image_info = {
-        .sampler = state.checker_texture.sampler,
-        .imageView = state.checker_texture.image.view,
-        .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-    };
-    VkWriteDescriptorSet descriptor_write = {
-        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-        .dstSet = state.texture_descriptor_set,
-        .dstBinding = 0,
-        .descriptorCount = 1,
-        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-        .pImageInfo = &image_info
-    };
-    vkUpdateDescriptorSets(state.device, 1, &descriptor_write, 0, 0);
     return TRUE;
 }
 
@@ -1615,16 +1520,7 @@ static b8 record_command_buffer(VkCommandBuffer command_buffer, u32 image_index)
     };
     vkCmdBeginRenderPass(command_buffer, &render_pass_info, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, state.graphics_pipeline);
-    vkCmdBindDescriptorSets(
-        command_buffer,
-        VK_PIPELINE_BIND_POINT_GRAPHICS,
-        state.pipeline_layout,
-        0,
-        1,
-        &state.texture_descriptor_set,
-        0,
-        0
-    );
+    vulkan_material_bind(command_buffer, state.pipeline_layout, 0, &state.checker_material);
 
     renderer_push_constants push_constants = {
         .camera_position = {
@@ -1663,10 +1559,7 @@ static b8 record_command_buffer(VkCommandBuffer command_buffer, u32 image_index)
     };
     vkCmdSetViewport(command_buffer, 0, 1, &viewport);
     vkCmdSetScissor(command_buffer, 0, 1, &scissor);
-    VkDeviceSize vertex_offset = 0;
-    vkCmdBindVertexBuffers(command_buffer, 0, 1, &state.vertex_buffer.handle, &vertex_offset);
-    vkCmdBindIndexBuffer(command_buffer, state.index_buffer.handle, 0, VK_INDEX_TYPE_UINT16);
-    vkCmdDrawIndexed(command_buffer, state.index_count, 1, 0, 0, 0);
+    vulkan_mesh_draw(command_buffer, &state.cube_mesh);
     vkCmdEndRenderPass(command_buffer);
 
     result = vkEndCommandBuffer(command_buffer);
@@ -1702,12 +1595,14 @@ b8 renderer_initialize(const char* application_name, platform_state* platform) {
         !create_surface() ||
         !select_physical_device() ||
         !create_logical_device() ||
-        !create_texture_descriptor_layout() ||
+        !vulkan_material_descriptor_layout_create(
+            state.device,
+            &state.material_descriptor_layout
+        ) ||
         !create_swapchain_resources() ||
         !create_command_resources() ||
-        !create_geometry_buffers() ||
-        !create_checker_texture() ||
-        !create_texture_descriptors() ||
+        !create_cube_mesh() ||
+        !create_checker_material() ||
         !create_sync_resources()) {
         EPHERROR("Vulkan renderer initialization failed.");
         renderer_shutdown();
@@ -1736,16 +1631,8 @@ void renderer_shutdown(void) {
             }
         }
 
-        if (state.descriptor_pool) {
-            vkDestroyDescriptorPool(state.device, state.descriptor_pool, 0);
-            state.descriptor_pool = VK_NULL_HANDLE;
-            state.texture_descriptor_set = VK_NULL_HANDLE;
-        }
-        vulkan_texture_destroy(state.device, &state.checker_texture);
-
-        vulkan_buffer_destroy(state.device, &state.index_buffer);
-        vulkan_buffer_destroy(state.device, &state.vertex_buffer);
-        state.index_count = 0;
+        vulkan_material_destroy(state.device, &state.checker_material);
+        vulkan_mesh_destroy(state.device, &state.cube_mesh);
 
         if (state.command_pool && state.command_buffers[0]) {
             vkFreeCommandBuffers(
@@ -1760,10 +1647,10 @@ void renderer_shutdown(void) {
         }
 
         destroy_swapchain_resources();
-        if (state.texture_descriptor_layout) {
-            vkDestroyDescriptorSetLayout(state.device, state.texture_descriptor_layout, 0);
-            state.texture_descriptor_layout = VK_NULL_HANDLE;
-        }
+        vulkan_material_descriptor_layout_destroy(
+            state.device,
+            &state.material_descriptor_layout
+        );
         vkDestroyDevice(state.device, 0);
     }
 
