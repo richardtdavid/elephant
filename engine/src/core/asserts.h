@@ -2,11 +2,12 @@
 
 #include "defines.h"
 
-// disable assertions by commenting out the below line.
+#if !defined(EPHRELEASE)
 #define EPHASSERTIONS_ENABLED
+#endif
 
 #ifdef EPHASSERTIONS_ENABLED
-#if _MSC_VER
+#if defined(_MSC_VER)
 #include <intrin.h>
 #define debugBreak() __debugbreak()
 #else
@@ -15,39 +16,35 @@
 
 EPHAPI void report_assertion_failure(const char* expression, const char* message, const char* file, i32 line);
 
-#define EPHASSERT(expr)                                                \
-    {                                                                \
-        if (expr) {                                                  \
-        } else {                                                     \
-            report_assertion_failure(#expr, "", __FILE__, __LINE__); \
-            debugBreak();                                            \
-        }                                                            \
-    }
-
-#define EPHASSERT_MSG(expr, message)                                        \
-    {                                                                     \
-        if (expr) {                                                       \
-        } else {                                                          \
+#define EPHASSERT(expr)                                                 \
+    do {                                                                \
+        if (!(expr)) {                                                  \
+            report_assertion_failure(#expr, "", __FILE__, __LINE__);   \
+            debugBreak();                                               \
+        }                                                               \
+    } while (0)
+#define EPHASSERT_MSG(expr, message)                                      \
+    do {                                                                  \
+        if (!(expr)) {                                                    \
             report_assertion_failure(#expr, message, __FILE__, __LINE__); \
             debugBreak();                                                 \
         }                                                                 \
-    }
+    } while (0)
 
 #ifdef _DEBUG
-#define EPHASSERT_DEBUG(expr)                                          \
-    {                                                                \
-        if (expr) {                                                  \
-        } else {                                                     \
-            report_assertion_failure(#expr, "", __FILE__, __LINE__); \
-            debugBreak();                                            \
-        }                                                            \
-    }
+#define EPHASSERT_DEBUG(expr)                                           \
+    do {                                                                \
+        if (!(expr)) {                                                  \
+            report_assertion_failure(#expr, "", __FILE__, __LINE__);   \
+            debugBreak();                                               \
+        }                                                               \
+    } while (0)
 #else
-#define EPHASSERT_DEBUG(expr)  // Does nothing at all
+#define EPHASSERT_DEBUG(expr) ((void)0)
 #endif
 
 #else
-#define EPHASSERT(expr)               // Does nothing at all
-#define EPHASSERT_MSG(expr, message)  // Does nothing at all
-#define EPHASSERT_DEBUG(expr)         // Does nothing at all
+#define EPHASSERT(expr) ((void)0)
+#define EPHASSERT_MSG(expr, message) ((void)0)
+#define EPHASSERT_DEBUG(expr) ((void)0)
 #endif

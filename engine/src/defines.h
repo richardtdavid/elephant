@@ -20,12 +20,7 @@ typedef double f64;
 typedef int b32;
 typedef char b8;
 
-// Properly define static assertions.
-#if defined(__clang__) || defined(__gcc__)
 #define STATIC_ASSERT _Static_assert
-#else
-#define STATIC_ASSERT static_assert
-#endif
 
 // Ensure all types are of the correct size.
 STATIC_ASSERT(sizeof(u8) == 1, "Expected u8 to be 1 byte.");
@@ -45,7 +40,7 @@ STATIC_ASSERT(sizeof(f64) == 8, "Expected f64 to be 8 bytes.");
 #define FALSE 0
 
 // Platform detection
-#if defined(WIN32) || defined(_WIN32) || defined(__WIN32__) 
+#if defined(WIN32) || defined(_WIN32) || defined(__WIN32__)
 #define EPHPLATFORM_WINDOWS 1
 #ifndef _WIN64
 #error "64-bit is required on Windows!"
@@ -62,7 +57,7 @@ STATIC_ASSERT(sizeof(f64) == 8, "Expected f64 to be 8 bytes.");
 #elif defined(_POSIX_VERSION)
 // Posix
 #define EPHPLATFORM_POSIX 1
-#elif __APPLE__
+#elif defined(__APPLE__)
 // Apple platforms
 #define EPHPLATFORM_APPLE 1
 #include <TargetConditionals.h>
@@ -82,18 +77,16 @@ STATIC_ASSERT(sizeof(f64) == 8, "Expected f64 to be 8 bytes.");
 #error "Unknown platform!"
 #endif
 
-#ifdef EPHEXPORT
-// Exports
-#ifdef _MSC_VER
+#if defined(EPH_STATIC)
+#define EPHAPI
+#elif defined(EPHPLATFORM_WINDOWS)
+#if defined(EPHEXPORT)
 #define EPHAPI __declspec(dllexport)
 #else
-#define EPHAPI __attribute__((visibility("default")))
-#endif
-#else
-// Imports
-#ifdef _MSC_VER
 #define EPHAPI __declspec(dllimport)
+#endif
+#elif defined(EPHEXPORT)
+#define EPHAPI __attribute__((visibility("default")))
 #else
 #define EPHAPI
-#endif
 #endif

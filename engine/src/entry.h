@@ -1,4 +1,4 @@
-#pragma once 
+#pragma once
 #include "core/application.h"
 #include "core/logger.h"
 #include "game_types.h"
@@ -9,18 +9,19 @@ extern b8 create_game(game* out_game);
 
 
 /*
-*  The main entry point for the application 
+*  The main entry point for the application
 */
 int main(void) {
-    // game instance from the application 
-    game game_inst;
+    // game instance from the application
+    game game_inst = {0};
     if(!create_game(&game_inst)) {
         EPHFATAL("could not create game!");
         return -1;
     }
 
-    // ensure the function pointers exist 
-    if (!game_inst.render || !game_inst.update || !game_inst.initialize || !game_inst.on_resize) {
+    // ensure the function pointers exist
+    if (!game_inst.render || !game_inst.update || !game_inst.initialize ||
+        !game_inst.shutdown || !game_inst.on_resize) {
         EPHFATAL("The game's function pointers must be assigned!");
         return -2;
     }
@@ -36,6 +37,6 @@ int main(void) {
         EPHINFO("Application did not shutdown gracefully!");
         return 2;
     }
-    
+
     return 0;
 }

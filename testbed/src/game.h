@@ -1,4 +1,4 @@
-#pragma once 
+#pragma once
 #include <defines.h>
 #include <game_types.h>
 
@@ -7,6 +7,8 @@ typedef struct game_state {
 } game_state;
 
 b8 game_initialize(game* game_inst);
+
+void game_shutdown(game* game_inst);
 
 b8 game_update(game* game_inst, f32 delta_time);
 
