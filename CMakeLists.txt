@@ -102,6 +102,7 @@ set(ENGINE_SOURCES
     engine/src/renderer/renderer.c
     engine/src/renderer/vulkan_buffer.c
     engine/src/renderer/vulkan_image.c
+    engine/src/renderer/vulkan_texture.c
 )
 
 if(WIN32)
@@ -175,4 +176,18 @@ if(BUILD_TESTING)
     target_compile_definitions(input_test PRIVATE EPH_STATIC)
     target_include_directories(input_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/engine/src")
     add_test(NAME input_state COMMAND input_test)
+
+    add_executable(vulkan_texture_test
+        engine/src/renderer/vulkan_texture.c
+        engine/src/renderer/vulkan_image.c
+        engine/src/renderer/vulkan_buffer.c
+        tests/vulkan_texture_test.c
+    )
+    target_compile_definitions(vulkan_texture_test PRIVATE EPH_STATIC)
+    target_include_directories(
+        vulkan_texture_test
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/engine/src"
+    )
+    target_link_libraries(vulkan_texture_test PRIVATE Vulkan::Headers)
+    add_test(NAME vulkan_texture COMMAND vulkan_texture_test)
 endif()
