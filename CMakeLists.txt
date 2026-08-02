@@ -97,8 +97,20 @@ set_source_files_properties(
 set(EPH_ASSET_OUTPUT_DIRECTORY "${EPH_OUTPUT_DIRECTORY}/assets/textures")
 file(MAKE_DIRECTORY "${EPH_ASSET_OUTPUT_DIRECTORY}")
 configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/textures/checker.ppm"
-    "${EPH_ASSET_OUTPUT_DIRECTORY}/checker.ppm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/textures/checker.png"
+    "${EPH_ASSET_OUTPUT_DIRECTORY}/checker.png"
+    COPYONLY
+)
+set(EPH_MODEL_OUTPUT_DIRECTORY "${EPH_OUTPUT_DIRECTORY}/assets/models")
+file(MAKE_DIRECTORY "${EPH_MODEL_OUTPUT_DIRECTORY}")
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/models/textured_cube.gltf"
+    "${EPH_MODEL_OUTPUT_DIRECTORY}/textured_cube.gltf"
+    COPYONLY
+)
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/textures/checker.png"
+    "${EPH_MODEL_OUTPUT_DIRECTORY}/checker.png"
     COPYONLY
 )
 
@@ -114,7 +126,12 @@ set(ENGINE_SOURCES
     engine/src/renderer/vulkan_material.c
     engine/src/renderer/vulkan_mesh.c
     engine/src/renderer/vulkan_texture.c
+    engine/src/resources/cgltf_impl.c
+    engine/src/resources/gltf_asset.c
     engine/src/resources/image_asset.c
+    engine/src/resources/mesh_asset.c
+    engine/src/resources/resource_file.c
+    engine/src/resources/stb_image_impl.c
 )
 
 if(WIN32)
@@ -142,12 +159,18 @@ target_include_directories(
     PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/engine/src"
     PRIVATE "${EPH_GENERATED_SHADER_DIRECTORY}"
 )
+target_include_directories(
+    engine
+    SYSTEM PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cgltf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb"
+)
 target_link_libraries(engine PUBLIC Vulkan::Vulkan)
 
 if(WIN32)
     target_link_libraries(engine PRIVATE user32)
 else()
-    target_link_libraries(engine PRIVATE PkgConfig::XCB)
+    target_link_libraries(engine PRIVATE PkgConfig::XCB m)
 endif()
 
 add_executable(testbed
@@ -219,6 +242,8 @@ if(BUILD_TESTING)
     add_executable(image_asset_test
         engine/src/platform/platform_path.c
         engine/src/resources/image_asset.c
+        engine/src/resources/resource_file.c
+        engine/src/resources/stb_image_impl.c
         tests/image_asset_test.c
     )
     target_compile_definitions(
@@ -229,7 +254,52 @@ if(BUILD_TESTING)
         image_asset_test
         PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/engine/src"
     )
+    target_include_directories(
+        image_asset_test
+        SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb"
+    )
     target_link_libraries(image_asset_test PRIVATE Vulkan::Headers)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(image_asset_test PRIVATE m)
+    endif()
     add_test(NAME image_asset COMMAND image_asset_test)
     set_tests_properties(image_asset PROPERTIES WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+    add_executable(gltf_asset_test
+        engine/src/platform/platform_path.c
+        engine/src/resources/cgltf_impl.c
+        engine/src/resources/gltf_asset.c
+        engine/src/resources/image_asset.c
+        engine/src/resources/mesh_asset.c
+        engine/src/resources/resource_file.c
+        engine/src/resources/stb_image_impl.c
+        tests/gltf_asset_test.c
+    )
+    target_compile_definitions(
+        gltf_asset_test
+        PRIVATE EPH_STATIC ${EPH_PLATFORM_FEATURE_DEFINITION}
+    )
+    target_include_directories(
+        gltf_asset_test
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/engine/src"
+    )
+    target_include_directories(
+        gltf_asset_test
+        SYSTEM PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cgltf"
+            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb"
+    )
+    target_link_libraries(gltf_asset_test PRIVATE Vulkan::Headers)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(gltf_asset_test PRIVATE m)
+    endif()
+    add_test(NAME gltf_asset COMMAND gltf_asset_test)
+
+    add_executable(resource_api_link_test tests/resource_api_link_test.c)
+    target_include_directories(
+        resource_api_link_test
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/engine/src"
+    )
+    target_link_libraries(resource_api_link_test PRIVATE engine)
+    add_test(NAME resource_api_link COMMAND resource_api_link_test)
 endif()
