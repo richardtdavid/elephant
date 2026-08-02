@@ -5,7 +5,9 @@
 #include "renderer/vulkan_image.h"
 #include "renderer/vulkan_material.h"
 #include "renderer/vulkan_mesh.h"
+#include "resources/gltf_asset.h"
 #include "resources/image_asset.h"
+#include "resources/mesh_asset.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -21,57 +23,10 @@ typedef struct swapchain_support {
     u32 present_mode_count;
 } swapchain_support;
 
-typedef struct renderer_vertex {
-    f32 position[3];
-    f32 color[3];
-    f32 texture_coordinates[2];
-} renderer_vertex;
-
 typedef struct renderer_push_constants {
     f32 camera_position[4];
     f32 camera_state[4];
 } renderer_push_constants;
-
-static const renderer_vertex cube_vertices[] = {
-    {{-0.5f, -0.5f, -0.5f}, {1.0f, 1.0f, 1.0f}, {0.0f, 1.0f}},
-    {{-0.5f,  0.5f, -0.5f}, {1.0f, 1.0f, 1.0f}, {0.0f, 0.0f}},
-    {{ 0.5f,  0.5f, -0.5f}, {1.0f, 1.0f, 1.0f}, {1.0f, 0.0f}},
-    {{ 0.5f, -0.5f, -0.5f}, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f}},
-
-    {{-0.5f, -0.5f,  0.5f}, {1.0f, 1.0f, 1.0f}, {0.0f, 1.0f}},
-    {{ 0.5f, -0.5f,  0.5f}, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f}},
-    {{ 0.5f,  0.5f,  0.5f}, {1.0f, 1.0f, 1.0f}, {1.0f, 0.0f}},
-    {{-0.5f,  0.5f,  0.5f}, {1.0f, 1.0f, 1.0f}, {0.0f, 0.0f}},
-
-    {{-0.5f, -0.5f, -0.5f}, {1.0f, 1.0f, 1.0f}, {0.0f, 1.0f}},
-    {{-0.5f, -0.5f,  0.5f}, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f}},
-    {{-0.5f,  0.5f,  0.5f}, {1.0f, 1.0f, 1.0f}, {1.0f, 0.0f}},
-    {{-0.5f,  0.5f, -0.5f}, {1.0f, 1.0f, 1.0f}, {0.0f, 0.0f}},
-
-    {{ 0.5f, -0.5f, -0.5f}, {1.0f, 1.0f, 1.0f}, {0.0f, 1.0f}},
-    {{ 0.5f,  0.5f, -0.5f}, {1.0f, 1.0f, 1.0f}, {0.0f, 0.0f}},
-    {{ 0.5f,  0.5f,  0.5f}, {1.0f, 1.0f, 1.0f}, {1.0f, 0.0f}},
-    {{ 0.5f, -0.5f,  0.5f}, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f}},
-
-    {{-0.5f,  0.5f, -0.5f}, {1.0f, 1.0f, 1.0f}, {0.0f, 1.0f}},
-    {{-0.5f,  0.5f,  0.5f}, {1.0f, 1.0f, 1.0f}, {0.0f, 0.0f}},
-    {{ 0.5f,  0.5f,  0.5f}, {1.0f, 1.0f, 1.0f}, {1.0f, 0.0f}},
-    {{ 0.5f,  0.5f, -0.5f}, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f}},
-
-    {{-0.5f, -0.5f, -0.5f}, {1.0f, 1.0f, 1.0f}, {0.0f, 0.0f}},
-    {{ 0.5f, -0.5f, -0.5f}, {1.0f, 1.0f, 1.0f}, {1.0f, 0.0f}},
-    {{ 0.5f, -0.5f,  0.5f}, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f}},
-    {{-0.5f, -0.5f,  0.5f}, {1.0f, 1.0f, 1.0f}, {0.0f, 1.0f}}
-};
-
-static const u16 cube_indices[] = {
-     0,  1,  2,  2,  3,  0,
-     4,  5,  6,  6,  7,  4,
-     8,  9, 10, 10, 11,  8,
-    12, 13, 14, 14, 15, 12,
-    16, 17, 18, 18, 19, 16,
-    20, 21, 22, 22, 23, 20
-};
 
 typedef struct renderer_state {
     platform_state* platform;
@@ -105,8 +60,8 @@ typedef struct renderer_state {
 
     VkCommandPool command_pool;
     VkCommandBuffer command_buffers[FRAMES_IN_FLIGHT];
-    vulkan_mesh cube_mesh;
-    vulkan_material checker_material;
+    vulkan_mesh scene_mesh;
+    vulkan_material scene_material;
     VkSemaphore image_available[FRAMES_IN_FLIGHT];
     VkFence in_flight[FRAMES_IN_FLIGHT];
     u32 current_frame;
@@ -1070,7 +1025,7 @@ static b8 create_graphics_pipeline(void) {
     };
     VkVertexInputBindingDescription vertex_binding = {
         .binding = 0,
-        .stride = (u32)sizeof(renderer_vertex),
+        .stride = (u32)sizeof(mesh_asset_vertex),
         .inputRate = VK_VERTEX_INPUT_RATE_VERTEX
     };
     VkVertexInputAttributeDescription vertex_attributes[] = {
@@ -1078,19 +1033,19 @@ static b8 create_graphics_pipeline(void) {
             .location = 0,
             .binding = 0,
             .format = VK_FORMAT_R32G32B32_SFLOAT,
-            .offset = (u32)offsetof(renderer_vertex, position)
+            .offset = (u32)offsetof(mesh_asset_vertex, position)
         },
         {
             .location = 1,
             .binding = 0,
-            .format = VK_FORMAT_R32G32B32_SFLOAT,
-            .offset = (u32)offsetof(renderer_vertex, color)
+            .format = VK_FORMAT_R32G32B32A32_SFLOAT,
+            .offset = (u32)offsetof(mesh_asset_vertex, color)
         },
         {
             .location = 2,
             .binding = 0,
             .format = VK_FORMAT_R32G32_SFLOAT,
-            .offset = (u32)offsetof(renderer_vertex, texture_coordinates)
+            .offset = (u32)offsetof(mesh_asset_vertex, texture_coordinates)
         }
     };
     VkPipelineVertexInputStateCreateInfo vertex_input = {
@@ -1342,66 +1297,129 @@ static b8 create_command_resources(void) {
     return TRUE;
 }
 
-static b8 create_cube_mesh(void) {
+static b8 renderer_uri_is_local_filename(const char* uri) {
+    if (!uri || !uri[0]) {
+        return FALSE;
+    }
+    for (const char* character = uri; *character; ++character) {
+        if (*character == '/' || *character == '\\' || *character == ':' || *character == '%') {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static b8 create_demo_scene(void) {
+    char* executable_directory = platform_get_executable_directory();
+    if (!executable_directory) {
+        EPHERROR("Could not resolve the executable directory for scene assets.");
+        return FALSE;
+    }
+    char* model_directory = platform_path_join(executable_directory, "assets/models");
+    platform_free(executable_directory, FALSE);
+    if (!model_directory) {
+        EPHERROR("Could not allocate the model asset directory path.");
+        return FALSE;
+    }
+    char* model_path = platform_path_join(
+        model_directory,
+        "textured_cube.gltf"
+    );
+    if (!model_path) {
+        platform_free(model_directory, FALSE);
+        EPHERROR("Could not allocate the model asset path.");
+        return FALSE;
+    }
+
+    gltf_asset model = {0};
+    mesh_asset mesh = {0};
+    image_asset image = {0};
+    gltf_asset_material_info material_info = {0};
+    gltf_asset_image_source image_source = {0};
+    char* image_path = 0;
+    b8 result = FALSE;
+
+    if (!gltf_asset_load(model_path, &model) || model.mesh_count == 0 ||
+        gltf_asset_mesh_primitive_count(&model, 0) == 0 ||
+        !gltf_asset_extract_mesh_primitive(&model, 0, 0, &mesh) ||
+        mesh.material_index == MESH_ASSET_INDEX_NONE ||
+        !gltf_asset_get_material_info(&model, mesh.material_index, &material_info) ||
+        material_info.base_color_image_index == MESH_ASSET_INDEX_NONE ||
+        !gltf_asset_get_image_source(
+            &model,
+            material_info.base_color_image_index,
+            &image_source
+        )) {
+        EPHERROR("Could not extract the demo glTF scene at '%s'.", model_path);
+        goto cleanup;
+    }
+
+    if (image_source.type == GLTF_ASSET_IMAGE_SOURCE_TYPE_EXTERNAL_URI) {
+        if (!renderer_uri_is_local_filename(image_source.uri)) {
+            EPHERROR("Demo glTF image URI is not a local filename.");
+            goto cleanup;
+        }
+        image_path = platform_path_join(model_directory, image_source.uri);
+        if (!image_path || !image_asset_load(image_path, &image)) {
+            EPHERROR("Could not load the demo glTF image asset.");
+            goto cleanup;
+        }
+    } else if (image_source.type == GLTF_ASSET_IMAGE_SOURCE_TYPE_BUFFER_VIEW) {
+        if (!image_asset_load_memory(image_source.data, image_source.size, &image)) {
+            EPHERROR("Could not decode the embedded demo glTF image asset.");
+            goto cleanup;
+        }
+    } else {
+        EPHERROR("Demo glTF image source type is not supported by the renderer.");
+        goto cleanup;
+    }
+
+    for (u32 vertex = 0; vertex < mesh.vertex_count; ++vertex) {
+        for (u32 component = 0; component < 4U; ++component) {
+            mesh.vertices[vertex].color[component] *=
+                material_info.base_color_factor[component];
+        }
+    }
+
     if (!vulkan_mesh_create(
             state.physical_device,
             state.device,
             state.command_pool,
             state.graphics_queue,
-            cube_vertices,
-            sizeof(cube_vertices),
-            cube_indices,
-            (u32)(sizeof(cube_indices) / sizeof(cube_indices[0])),
-            VK_INDEX_TYPE_UINT16,
-            &state.cube_mesh
+            mesh.vertices,
+            (VkDeviceSize)mesh.vertex_count * (VkDeviceSize)sizeof(mesh.vertices[0]),
+            mesh.indices,
+            mesh.index_count,
+            VK_INDEX_TYPE_UINT32,
+            &state.scene_mesh
         )) {
-        EPHERROR("Vulkan cube mesh creation failed.");
-        return FALSE;
+        EPHERROR("Vulkan glTF mesh creation failed.");
+        goto cleanup;
     }
-    return TRUE;
-}
+    if (!vulkan_material_create_rgba8(
+            state.physical_device,
+            state.device,
+            state.command_pool,
+            state.graphics_queue,
+            state.material_descriptor_layout,
+            image.width,
+            image.height,
+            image.pixels,
+            &state.scene_material
+        )) {
+        EPHERROR("Vulkan glTF material creation failed.");
+        goto cleanup;
+    }
+    result = TRUE;
 
-static b8 create_checker_material(void) {
-    char* executable_directory = platform_get_executable_directory();
-    if (!executable_directory) {
-        EPHERROR("Could not resolve the executable directory for texture assets.");
-        return FALSE;
-    }
-
-    char* asset_path = platform_path_join(
-        executable_directory,
-        "assets/textures/checker.ppm"
-    );
-    platform_free(executable_directory, FALSE);
-    if (!asset_path) {
-        EPHERROR("Could not allocate the texture asset path.");
-        return FALSE;
-    }
-
-    image_asset image = {0};
-    if (!image_asset_load_ppm(asset_path, &image)) {
-        EPHERROR("Could not load checker texture asset at '%s'.", asset_path);
-        platform_free(asset_path, FALSE);
-        return FALSE;
-    }
-    platform_free(asset_path, FALSE);
-    b8 result = vulkan_material_create_rgba8(
-        state.physical_device,
-        state.device,
-        state.command_pool,
-        state.graphics_queue,
-        state.material_descriptor_layout,
-        image.width,
-        image.height,
-        image.pixels,
-        &state.checker_material
-    );
+cleanup:
+    platform_free(image_path, FALSE);
     image_asset_destroy(&image);
-    if (!result) {
-        EPHERROR("Vulkan checker material creation failed.");
-        return FALSE;
-    }
-    return TRUE;
+    mesh_asset_destroy(&mesh);
+    gltf_asset_destroy(&model);
+    platform_free(model_path, FALSE);
+    platform_free(model_directory, FALSE);
+    return result;
 }
 
 static b8 create_sync_resources(void) {
@@ -1520,7 +1538,7 @@ static b8 record_command_buffer(VkCommandBuffer command_buffer, u32 image_index)
     };
     vkCmdBeginRenderPass(command_buffer, &render_pass_info, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, state.graphics_pipeline);
-    vulkan_material_bind(command_buffer, state.pipeline_layout, 0, &state.checker_material);
+    vulkan_material_bind(command_buffer, state.pipeline_layout, 0, &state.scene_material);
 
     renderer_push_constants push_constants = {
         .camera_position = {
@@ -1559,7 +1577,7 @@ static b8 record_command_buffer(VkCommandBuffer command_buffer, u32 image_index)
     };
     vkCmdSetViewport(command_buffer, 0, 1, &viewport);
     vkCmdSetScissor(command_buffer, 0, 1, &scissor);
-    vulkan_mesh_draw(command_buffer, &state.cube_mesh);
+    vulkan_mesh_draw(command_buffer, &state.scene_mesh);
     vkCmdEndRenderPass(command_buffer);
 
     result = vkEndCommandBuffer(command_buffer);
@@ -1601,8 +1619,7 @@ b8 renderer_initialize(const char* application_name, platform_state* platform) {
         ) ||
         !create_swapchain_resources() ||
         !create_command_resources() ||
-        !create_cube_mesh() ||
-        !create_checker_material() ||
+        !create_demo_scene() ||
         !create_sync_resources()) {
         EPHERROR("Vulkan renderer initialization failed.");
         renderer_shutdown();
@@ -1631,8 +1648,8 @@ void renderer_shutdown(void) {
             }
         }
 
-        vulkan_material_destroy(state.device, &state.checker_material);
-        vulkan_mesh_destroy(state.device, &state.cube_mesh);
+        vulkan_material_destroy(state.device, &state.scene_material);
+        vulkan_mesh_destroy(state.device, &state.scene_mesh);
 
         if (state.command_pool && state.command_buffers[0]) {
             vkFreeCommandBuffers(

@@ -1,6 +1,6 @@
 # Elephant Engine
 
-Elephant is an experimental C17 game-engine scaffold with a Vulkan 1.0 renderer. It currently creates a native window, loads a texture asset, uploads indexed geometry and texture data to device-local GPU memory, renders a depth-tested textured cube, provides keyboard/mouse camera controls, presents the swapchain, handles resize, and shuts down through a callback-based game lifecycle.
+Elephant is an experimental C17 game-engine scaffold with a Vulkan 1.0 renderer. It currently creates a native window, loads a PNG texture asset, uploads indexed geometry and texture data to device-local GPU memory, renders a depth-tested textured cube, provides keyboard/mouse camera controls, presents the swapchain, handles resize, and shuts down through a callback-based game lifecycle.
 
 The project is under active development and is not production-ready.
 
@@ -13,7 +13,9 @@ The project is under active development and is not production-ready.
 - Swapchain, image views, render pass, graphics pipeline, framebuffers, and presentation
 - Build-time GLSL compilation and embedded SPIR-V shaders
 - Device-local vertex and index buffers populated through staging uploads
-- Strict P3 PPM image loading with owned RGBA8 pixels
+- Vendored `stb_image` decoding to owned RGBA8 pixels, plus strict P3 compatibility
+- Vendored `cgltf` parsing, bounded buffer loading, and glTF 2.0 validation
+- CPU extraction for indexed/unindexed triangle meshes, RGBA colors, UV0, and material/image references
 - RGBA8 texture staging, image layout transitions, and linear sampling
 - Combined image-sampler descriptor layout, pool, and set
 - Reusable indexed mesh and sampled material GPU resources
@@ -130,7 +132,7 @@ Debug builds use `VK_LAYER_KHRONOS_validation` when installed. The engine logs a
 
 ## Test
 
-Lifecycle, input-state, image-asset, and mocked texture/mesh/material tests do not require a window or GPU:
+Lifecycle, input-state, PNG/glTF asset, and mocked texture/mesh/material tests do not require a window or GPU:
 
 ```bash
 ctest --test-dir build --output-on-failure
@@ -164,6 +166,7 @@ engine/src/platform/   Win32 and XCB implementations
 engine/src/renderer/   Vulkan renderer, GPU meshes/materials, GLSL, and embedded shader declarations
 engine/src/resources/  CPU-side asset loading and ownership
 assets/textures/       Runtime texture source assets
+third_party/           Pinned stb_image and cgltf sources and licenses
 testbed/src/           Example game callbacks and executable entry
 .vscode/               CMake build and debugger tasks
 build/                 Generated CMake output and numeric SPIR-V includes, ignored by Git
@@ -171,20 +174,21 @@ build/                 Generated CMake output and numeric SPIR-V includes, ignor
 
 ## Known Limitations
 
-- Renderer only draws one hard-coded mesh with one PPM material; no model or scene abstraction exists.
+- Renderer loads only mesh 0, primitive 0, and its base-color texture; scene nodes, transforms, and additional content are ignored.
+- glTF extraction currently supports triangle primitives, `POSITION`, `TEXCOORD_0`, and `COLOR_0`; sparse selected attributes, alternate UV sets, and texture transforms are rejected.
 - Camera controls are testbed-level and have no collision or configurable bindings.
-- No controller, audio, resource, or scene APIs.
+- No controller, audio, or public scene APIs.
 - Linux backend supports XCB, not native Wayland.
 - Windows CI and `clang-cl` builds remain unverified.
 - Renderer state is single-instance and main-thread only.
 
 ## Roadmap
 
-1. Add PNG decoding and glTF parsing.
-2. Load a textured glTF scene through mesh/material resources.
+1. Render glTF scene nodes with transforms and multiple primitives/materials.
+2. Add a public scene abstraction.
 3. Add event dispatch, controller support, and configurable bindings.
 4. Add renderer tests, sanitizers, and Windows CI.
 
 ## License
 
-Licensed under the Apache License 2.0. See [`LICENSE`](LICENSE).
+Licensed under the Apache License 2.0. See [`LICENSE`](LICENSE). Vendored dependency licenses are stored beside their sources under `third_party/`.
